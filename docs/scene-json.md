@@ -17,6 +17,7 @@ Python（`scene/build.py`、素材は `scene/assets.py`）が作り、Blender �
   "objects": [{...}],
   "lights": [{...}],
   "cameras": [{...}],
+  "ids": {...},                    // 部品ごとの色分け（下）
   "notes": ["書き出しの注意（レポートにも出す）"],
   "assets": [{"asset_id", "name", "authors", "license", "url"}]  // 使った素材（render のときだけ）
 }
@@ -34,6 +35,7 @@ Python（`scene/build.py`、素材は `scene/assets.py`）が作り、Blender �
 | `vertices` / `faces` | 頂点 `[x, y, z]` と面（頂点の番号の並び、外から見て反時計回り）。地面のほかは閉じた立体 |
 | `bevel` | 面取りの幅 [m]。0 なら付けない |
 | `emission` | `{"strength", "color"}` か null。看板（色は材料の色）・街灯 |
+| `id` / `id_color` | 色分けの番号（0 は名前なし）と、その色（線形。表示変換なしで書くと 8bit の段になる） |
 | `emission_gradient` | `{"z0", "z1", "bottom", "top", "color"}` か null。夜のガラス。高さ z0 で bottom、z1 で top の強さ |
 
 ## materials
@@ -71,3 +73,15 @@ Python（`scene/build.py`、素材は `scene/assets.py`）が作り、Blender �
 `name`・`kind`・`type`（PERSP / ORTHO）・`location`・`rotation_euler`・`direction`・`lens_mm`・`sensor_width_mm`（36）・
 `sensor_fit`（HORIZONTAL）・`shift_x`・`shift_y`（横の幅に対する割合）・`ortho_scale`・`resolution`・`clip_start`・`clip_end`・
 `hidden_categories`（このカメラで隠す category。正面の平行投影は entourage を隠す）
+
+## ids（部品ごとの色分け）
+
+`{"levels": 6, "parts": [番号 1 の部品, 番号 2 の部品, …], "categories": [各部品の category], "pass": {"view_transform": "Raw", "filter_width": 0.01, "dither": 0, "samples": 1}}`
+
+- Blender は本番の絵と `scene.blend` の後に、全部の物を `id_color` の放射だけの材料にし、光と空を消して、
+  `pass` の設定で `<カメラの名前>_ids.png` を書く（[ADR 0008](adr/0008-stage3a-named-and-cleanup.md)）
+- 番号 i の色は 8bit で (i // 36 · 51, i // 6 % 6 · 51, i % 6 · 51)。黒（0）は背景と名前なし
+
+## render_result.json（Blender が書く）
+
+`{"images": [{"camera", "file"}], "ids": [{"camera", "file"}], "blend": "scene.blend", "device", "blender_version", "seconds"}`

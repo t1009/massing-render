@@ -4,13 +4,15 @@
 
 業務で感じた課題をもとに、自分で書いた仕様書（[docs/spec.md](docs/spec.md)）から一から個人で作ったもの。見本の物件はすべて架空。
 
-> 作成中。いまは段階2（check と、Blender での書き出し）まで。進め方と決まりは [AGENTS.md](AGENTS.md)。
+> 作成中。いまは段階3a（名前つきパースと出力フォルダの片付け）まで。進め方と決まりは [AGENTS.md](AGENTS.md)。
 
 | 目の高さ（ロードサイドの店舗） | 鳥瞰（ロードサイドの店舗） |
 | --- | --- |
 | ![目の高さ](docs/images/roadside_store_eye_front.jpg) | ![鳥瞰](docs/images/roadside_store_aerial_se.jpg) |
 | **白模型（事務所、目の高さ）** | **白模型（事務所、鳥瞰）** |
 | ![白模型の目の高さ](docs/images/white_office_eye_corner.jpg) | ![白模型の鳥瞰](docs/images/white_office_aerial_sw.jpg) |
+| **名前つきパース（事務所）** | **名前つきパース（ロードサイドの店舗）** |
+| ![名前つきパース](docs/images/white_office_eye_corner_named.jpg) | ![名前つきパース](docs/images/roadside_store_eye_front_named.jpg) |
 
 どれも見本の条件ファイル（架空の物件）から `massing-render render` で書き出したもの（Blender 5.3.1、Cycles）。
 
@@ -26,6 +28,8 @@
 | カメラ・太陽・外装・屋根を Blender の外で計算し、Blender には置くだけの JSON を渡す | [geometry/camera.py](src/massing_render/geometry/camera.py)、[geometry/sun.py](src/massing_render/geometry/sun.py)、[docs/scene-json.md](docs/scene-json.md) |
 | 立体が閉じていて外を向くことを、体積の手計算で確かめる | [tests/test_geometry_mesh.py](tests/test_geometry_mesh.py)、[tests/test_geometry_parts.py](tests/test_geometry_parts.py) |
 | Blender の落とし穴（空の画像の向き、遠くの地面の縞）を、書き出した画像を測るテストで確かめる。直す前の状態で外れることも同じテストで確かめる | [tests/test_blender.py](tests/test_blender.py)、[render/blender/build_scene.py](src/massing_render/render/blender/build_scene.py) |
+| 同じフォルダへの書き出し直しで起きる事故（古い絵が新しい名前で読まれる・本番の絵が消える）を、1つずつ再現するテストで防ぐ | [render/outputs.py](src/massing_render/render/outputs.py)、[tests/test_outputs.py](tests/test_outputs.py) |
+| 部品ごとの色分けで名前を引く。色の戻りを、正しい設定と欠けた設定の両方で書き出して測る | [render/ids.py](src/massing_render/render/ids.py)、[render/named.py](src/massing_render/render/named.py)、[tests/test_blender.py](tests/test_blender.py) |
 | 素材を初回だけ取ってきて取り置く。通信がなくても書き出せ、使った素材と作者をレポートに出す | [assets/polyhaven.py](src/massing_render/assets/polyhaven.py)、[assets/hdr.py](src/massing_render/assets/hdr.py) |
 | 設計の判断を短く記録する | [docs/adr/](docs/adr/) |
 
@@ -56,7 +60,11 @@ massing-render render examples/roadside_store/site.yaml             # 書き出�
 ```
 
 - `render` は check を通してから書き出す。NG があれば書き出さない（`--force` は人に頼まれたときだけ。レポートの先頭に残る）
-- 書き出すもの: カメラごとの `<カメラの名前>.png`、`scene.blend`、Blender に渡した `scene.json`（[形式](docs/scene-json.md)）、`blender.log`、`report.md`
+- 書き出すもの: カメラごとの `<カメラの名前>.png`、名前つきパース `_named.png`、作業用の画像（部品ごとの色分け `_ids.png`・建物の範囲 `_mask.png`）、
+  `scene.blend`、Blender に渡した `scene.json`（[形式](docs/scene-json.md)）、`blender.log`、書き出せたときの記録 `render_manifest.json`、`report.md`
+- 同じフォルダに書き出し直すときは、前の作業用の画像を `_work/` へ退けてから書き、書き出せたら捨てる。
+  失敗したら、名前の一覧が同じで本番の絵が書き換わっていないものだけ戻す。前にあって今回ないカメラの絵は書き出せた後に消す
+  （[ADR 0008](docs/adr/0008-stage3a-named-and-cleanup.md)）
 - Blender は環境変数 `MASSING_RENDER_BLENDER` で指定する。なければ決まった場所（Windows は `Program Files\Blender Foundation`）の新しい版を使う。試した版は 5.3.1
 - 素材（Poly Haven、CC0）は初回に取ってきて、`MASSING_RENDER_ASSETS`（既定は作業フォルダの `.assets`）に取り置く。
   `--offline` なら取りに行かず、取り置きにない素材は色だけ・空はグラデーションにする
@@ -131,7 +139,8 @@ ruff check . && ruff format --check .
 | 1 | 形と確認（条件ファイル、check、レポート、形の計算とテスト） | できた |
 | 2a | 書き出しの計算（外装・屋根・カメラ・太陽・添景・夜の光・白模型、scene.json、check の 13） | できた |
 | 2b | 書き出し（Blender のスクリプト・素材と空・doctor） | できた |
-| 3 | 修正の往復（名前つきパース、compare、checkback、出力フォルダの片付け） | まだ |
+| 3a | 名前つきパース、出力フォルダの片付け | できた |
+| 3b | compare、checkback | まだ |
 | 4 | 資料から値を取る（intake、pdf、overlay） | まだ |
 | 5 | 周りの街並み（aerial、align） | まだ |
 | 6 | 任意（finish） | まだ |
