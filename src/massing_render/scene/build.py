@@ -15,6 +15,7 @@ from massing_render.fileio import write_text_atomic
 from massing_render.geometry.camera import SENSOR_WIDTH, CameraSpec, build_cameras
 from massing_render.geometry.entourage import place_entourage
 from massing_render.geometry.parts import Part, build_parts
+from massing_render.render.ids import ID_PASS, LEVELS, assign_ids, id_raw
 from massing_render.scene.lights import build_lighting
 from massing_render.scene.materials import (
     DEFAULT_MATERIALS,
@@ -126,6 +127,13 @@ def build_scene(cfg: Config) -> dict[str, Any]:
             _object(p, name, materials[name], None if white else lighting.emissions.get(p.name))
         )
 
+    table = assign_ids(objects)
+    for o in objects:
+        o["id"] = table.index(o["part"])
+        o["id_color"] = id_raw(o["id"])
+    if table.overflow:
+        notes.append(table.note())
+
     scene = {
         "schema": SCENE_SCHEMA,
         "version": SCENE_VERSION,
@@ -138,6 +146,12 @@ def build_scene(cfg: Config) -> dict[str, Any]:
         "objects": objects,
         "lights": lighting.lights,
         "cameras": [_camera(c) for c in cameras],
+        "ids": {
+            "levels": LEVELS,
+            "parts": table.parts,
+            "categories": [table.categories[p] for p in table.parts],
+            "pass": dict(ID_PASS),
+        },
         "notes": notes,
     }
     return _round(scene)
