@@ -97,6 +97,8 @@ class Slant:
     x1: float
     y1: float
     dashed: bool
+    #: 塗った細い平行四辺形（太い斜めの線の書き出し）の真ん中にした線なら、その幅 [mm]
+    width: float = 0.0
 
 
 #: 縦・横とみなす、端どうしのずれ [mm]
@@ -214,17 +216,21 @@ class Page:
         pdfplumber の線・四角形・曲線の、描き方（path の m・l・c・h）と端の点（pts）から組み立てる。
         曲線（c）の部分は線にしない。pdfplumber の edges は曲線の両端を結んだ線（弦）も返すので
         使わない（BUG-005）。斜めの線は edges では外接する箱しか分からず、向きが決まらない。
-        線のない、塗った細い四角形（CAD の太い線の書き出し）は、真ん中の1本と幅にする（_thick）
+        線のない、塗った細い四角形（CAD の太い線の書き出し）は、真ん中の1本と幅にする（_thick）。
+        直線だけで描いた形に限る。曲線（c）の制御点は pts に入らないので、曲がった帯も角 4 つに見える（BUG-017）。
+        破線の模様は線（stroke）にだけ効くので、塗りだけの形は実線にする（BUG-019）
         """
         out = []
         for obj in (*self._p.lines, *self._p.rects, *self._p.curves):
-            dashed = _is_dashed(obj.get("dash"))
+            stroked = bool(obj.get("stroke", True))
+            dashed = stroked and _is_dashed(obj.get("dash"))
             pts = [self.to_mm(x, t) for x, t in obj.get("pts") or []]
-            if obj.get("fill") and not obj.get("stroke") and (thick := _thick(pts)):
+            ops = [step[0] for step in obj.get("path") or []]
+            straight = set(ops) <= {"m", "l", "h"}
+            if obj.get("fill") and not stroked and straight and (thick := _thick(pts)):
                 a, b, width = thick
                 out.append((a, b, dashed, width))
                 continue
-            ops = [step[0] for step in obj.get("path") or []]
             # 閉じ（h）に点を数えるかは物による（曲線は数え、四角形は数えない）
             h_has_point = len(pts) == len(ops)
             if not h_has_point and len(pts) != sum(op != "h" for op in ops):
@@ -273,11 +279,11 @@ class Page:
     def slants(self) -> list[Slant]:
         """斜めの線分（縦でも横でもないもの）。端は左から右の順（縦に近ければ下から上）。"""
         out = []
-        for a, b, dashed, _ in self._pieces():
+        for a, b, dashed, width in self._pieces():
             if abs(a[1] - b[1]) < STRAIGHT_TOL or abs(a[0] - b[0]) < STRAIGHT_TOL:
                 continue
             (x0, y0), (x1, y1) = sorted((a, b))
-            out.append(Slant(x0, y0, x1, y1, dashed))
+            out.append(Slant(x0, y0, x1, y1, dashed, width))
         return out
 
     def rects(self) -> list[tuple[float, float, float, float]]:
@@ -334,8 +340,8 @@ def _thick(
     c = [(float(x), float(y)) for x, y in rect.exterior.coords[:4]]
     sides = [math.dist(c[i], c[(i + 1) % 4]) for i in range(2)]
     width = min(sides)
-    if width > THICK_LINE:
-        return None
+    if width > THICK_LINE or max(sides) < 3 * width:
+        return None  # 太くない、または線と呼べない短さ（柱の印・点など）
     i = 0 if sides[0] < sides[1] else 1  # 短い辺 c[i]〜c[i+1] と、向かいの c[i+2]〜c[i+3]
     a, b, d, e = c[i], c[(i + 1) % 4], c[(i + 2) % 4], c[(i + 3) % 4]
     return ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), ((d[0] + e[0]) / 2, (d[1] + e[1]) / 2), width

@@ -130,7 +130,8 @@ def report_text(r: PdfResult, scale_note: str) -> str:
             if s:
                 row += "".join(f" {v * s / 1000:.3f} |" for v in (sl.x0, sl.y0, sl.x1, sl.y1))
                 row += f" {sl.length_m(s):.3f} |"
-            row += f" {sl.kind()} |"
+            thick = f"（塗りの平行四辺形 幅 {sl.width:.2f} mm の真ん中）" if sl.width else ""
+            row += f" {sl.kind()}{thick} |"
             lines.append(row)
     if r.hatches:
         lines += [

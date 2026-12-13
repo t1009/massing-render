@@ -52,6 +52,8 @@ class SlantLine:
     x1: float
     y1: float
     dashed: bool = False
+    #: 塗った細い平行四辺形（太い斜めの線の書き出し）の真ん中にした線なら、その幅 [mm]。ふつうの線は 0
+    width: float = 0.0
 
     @property
     def length(self) -> float:

@@ -157,7 +157,7 @@ def _features(img: np.ndarray, ref: np.ndarray, box: ColorBox) -> Fit | None:
     return _measure("特徴点", m, img, box)
 
 
-def align(img: np.ndarray, ref: np.ndarray, box: ColorBox) -> Fit | None:
+def fit_image(img: np.ndarray, ref: np.ndarray, box: ColorBox) -> Fit | None:
     """伸ばしで合わせ、差が多いときだけ特徴点でも合わせて、差がはっきり少ないほうを採る。"""
     stretch = _stretch(img, box)
     if stretch is not None and stretch.score <= STRETCH_GOOD:

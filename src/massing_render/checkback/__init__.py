@@ -32,7 +32,7 @@ from massing_render.checkback.align import (
     STRETCH_GOOD,
     ColorBox,
     Fit,
-    align,
+    fit_image,
     lab,
 )
 from massing_render.checkback.notes import BOX_RADIUS, check_fit, find_notes, note_mask, part_ids
@@ -198,7 +198,7 @@ def checkback(
         for ref_path in cam.references():
             ref = read_rgb(ref_path)
             labs[ref_path] = lab(ref)
-            fit = align(img, ref, ColorBox.of(labs[ref_path], BOX_RADIUS))
+            fit = fit_image(img, ref, ColorBox.of(labs[ref_path], BOX_RADIUS))
             log.info(
                 "%s: %s",
                 ref_path.name,

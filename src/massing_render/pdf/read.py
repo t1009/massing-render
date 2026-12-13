@@ -19,7 +19,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import math
 import os
 import re
 from dataclasses import asdict
@@ -35,9 +34,9 @@ from massing_render.pdf.lines import (
     clip_lines,
     clip_slants,
     find_hatches,
+    hatch_offsets,
     merge_lines,
     merge_slants,
-    slant_angle,
 )
 from massing_render.pdf.output import report_text, zoom_image
 from massing_render.pdf.result import (
@@ -97,14 +96,12 @@ def default_out(path: Path, page: int) -> Path:
 
 
 def _hatch(no: str, lines: list[Slant]) -> Hatch:
-    angle = float(np.mean([slant_angle(s) for s in lines]))
-    t = math.radians(angle)
-    off = sorted(-s.x0 * math.sin(t) + s.y0 * math.cos(t) for s in lines)
+    """ハッチングの行。本数と間隔は、線と直角の向きの位置で数える（開口で切れた線は1本。BUG-023）。"""
+    angle, offsets = hatch_offsets(lines)
     xs = [x for s in lines for x in (s.x0, s.x1)]
     ys = [y for s in lines for y in (s.y0, s.y1)]
-    return Hatch(
-        no, angle, len(lines), float(np.median(np.diff(off))), min(xs), min(ys), max(xs), max(ys)
-    )
+    pitch = float(np.median(np.diff(offsets)))
+    return Hatch(no, angle, len(offsets), pitch, min(xs), min(ys), max(xs), max(ys))
 
 
 def _number(text: str, scales: set[str]) -> float | None:
@@ -251,7 +248,7 @@ def _read(
         lines.append(Line(no, s.orient, s.pos, s.start, s.end, s.dashed, frame, s.width))
     rest, hatched = find_hatches(clip_slants(all_slants, box))
     slants = [
-        SlantLine(f"D{i}", s.x0, s.y0, s.x1, s.y1, s.dashed)
+        SlantLine(f"D{i}", s.x0, s.y0, s.x1, s.y1, s.dashed, s.width)
         for i, s in enumerate(sorted(rest, key=lambda s: (-max(s.y0, s.y1), s.x0)), 1)
     ]
     hatches = [

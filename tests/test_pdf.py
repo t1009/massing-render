@@ -608,6 +608,124 @@ def test_文字がひとつもない図面は文字が形になっているか�
     assert any("文字がありません" in m and "線や塗りの形" in m for m in r.messages), r.messages
 
 
+def test_BUG017回帰_塗りだけの細い曲がった帯を弦の線にしない(make_pdf, tmp_path):
+    # 中心 (100, 60)、外の半径 50・内の半径 49.3 の 90 度の曲がった壁を、ベジエ 1 本ずつで塗る。
+    # 曲線の制御点は pdfplumber の点に入らないので、角 4 つの細い長方形に見えてしまう
+    k = 0.5523  # 円の 1/4 をベジエで描く係数
+
+    def draw(c):
+        p = c.beginPath()
+        p.moveTo(100, 110)
+        p.curveTo(100 + 50 * k, 110, 150, 60 + 50 * k, 150, 60)
+        p.lineTo(149.3, 60)
+        p.curveTo(149.3, 60 + 49.3 * k, 100 + 49.3 * k, 109.3, 100, 109.3)
+        p.close()
+        c.drawPath(p, stroke=0, fill=1)
+
+    r = read_pdf(make_pdf(draw), out=tmp_path)
+    long = [sl for sl in r.slants if sl.length > 1]
+    assert not long, f"円弧の弦を斜めの線にした: {long}"
+
+
+def test_BUG018回帰_長い平行な線や間隔のそろわない線はハッチングにしない(make_pdf, tmp_path):
+    def draw(c):
+        # 屋根の断面: 仕上げ・野地板・垂木の上・垂木の下・天井（縦に 0.3 / 0.3 / 2.3 / 1.0 mm）
+        for dy in (0, 0.3, 0.6, 2.9, 3.9):
+            c.line(20, 100 + dy, 100, 136 + dy)
+        # 配置図の斜めの道路に沿う線 5 本（2 mm おき・長さ 150 mm）
+        for i in range(5):
+            c.line(120, 20 + 2 * i, 250, 95 + 2 * i)
+        # 10 層の断面（縦に 0.3 と 2.5 mm が交互）。本数は多いが間隔がそろわない
+        y = 150.0
+        for i in range(10):
+            c.line(20, y, 100, y + 30)
+            y += 0.3 if i % 2 == 0 else 2.5
+
+    r = read_pdf(make_pdf(draw), out=tmp_path)
+    assert not r.hatches
+    assert len(r.slants) == 20
+
+
+def test_BUG019回帰_塗りだけの太い線は前の破線の模様を引き継がない(make_pdf, tmp_path):
+    def draw(c):
+        c.setDash(2, 1)
+        c.line(40, 50, 160, 50)
+        c.rect(40, 100, 120, 0.7, stroke=0, fill=1)  # 破線の模様は線にだけ効き、塗りには効かない
+
+    r = read_pdf(make_pdf(draw), out=tmp_path)
+    assert _h(r, 50).dashed
+    assert not _h(r, 100.35).dashed
+
+
+def test_BUG020回帰_薄い壁のハッチングもまとめる(make_pdf, tmp_path):
+    # 1/200 の 150 mm の壁（紙で 0.75 mm）に、45 度・x の向きに 2 mm おきの線 40 本（k = 20, 22, …, 98）
+    def draw(c):
+        c.setLineWidth(0.1)
+        for k in range(20, 100, 2):
+            c.line(k, 50, k + 0.75, 50.75)
+
+    r = read_pdf(make_pdf(draw), out=tmp_path)
+    assert [h.count for h in r.hatches] == [40]
+    assert not r.slants
+
+
+def test_BUG021回帰_ごく短い斜めの線があってもハッチングの判定で落ちない():
+    from massing_render.pdf.doc import Slant
+    from massing_render.pdf.lines import find_hatches
+
+    lines = [Slant(10 + 2 * i, 10, 13 + 2 * i, 13, False) for i in range(10)]
+    tiny = Slant(50, 50, 50 + 2e-6, 50 + 2e-6, False)  # 範囲の角をかすめた線の切れ端
+    rest, found = find_hatches([*lines, tiny])
+    assert [len(h) for h in found] == [10]
+    assert rest == [tiny]
+
+
+def test_BUG022回帰_太い線の幅を斜めの線と破線でも保ち_細い線に広げない(make_pdf, tmp_path):
+    nx, ny = -40 / 72.111 * 0.3, 60 / 72.111 * 0.3  # (100, 20)〜(160, 60) の幅 0.6 mm の法線の半分
+
+    def draw(c):
+        p = c.beginPath()
+        p.moveTo(100 + nx, 20 + ny)
+        p.lineTo(160 + nx, 60 + ny)
+        p.lineTo(160 - nx, 60 - ny)
+        p.lineTo(100 - nx, 20 - ny)
+        p.close()
+        c.drawPath(p, stroke=0, fill=1)
+        for i in range(5):  # 塗った短い四角形の並び（太い破線）: 長さ 4、すき間 2、幅 0.7
+            c.rect(20 + 6 * i, 150, 4, 0.7, stroke=0, fill=1)
+        c.line(20, 100.35, 100, 100.35)  # 細い線と、同じ位置で続く太い線
+        c.rect(100, 100, 120, 0.7, stroke=0, fill=1)
+
+    r = read_pdf(make_pdf(draw), out=tmp_path)
+    assert _d(r, (100, 20), (160, 60)).width == pytest.approx(0.6, abs=0.01)
+    dash = _h(r, 150.35)
+    assert dash.dashed and dash.width == pytest.approx(0.7, abs=0.01)
+    at = sorted(
+        (round(ln.start), round(ln.end), round(ln.width, 2))
+        for ln in r.lines
+        if ln.orient == "h" and ln.pos == pytest.approx(100.35, abs=0.05)
+    )
+    assert at == [(20, 100, 0.0), (100, 220, 0.7)]
+
+
+def test_BUG023回帰_開口で切れたハッチングも線の本数と間隔を数える(make_pdf, tmp_path):
+    # 壁 40 x 100 mm の 45 度・x の向きに 2 mm おきのハッチング 69 本を、y 60〜70 と y 90〜100 の開口で切る
+    def draw(c):
+        c.setLineWidth(0.1)
+        for k in range(-98, 40, 2):
+            xa, xb = 60 + max(0, k), 60 + min(40, 100 + k)
+            ya, yb = 30 + xa - 60 - k, 30 + xb - 60 - k
+            cuts = [ya, *[v for v in (60, 70, 90, 100) if ya < v < yb], yb]
+            for y0, y1 in zip(cuts[::2], cuts[1::2], strict=False):
+                c.line(60 + k + y0 - 30, y0, 60 + k + y1 - 30, y1)
+
+    r = read_pdf(make_pdf(draw), out=tmp_path)
+    assert len(r.hatches) == 1
+    ht = r.hatches[0]
+    assert ht.count == 69
+    assert ht.pitch == pytest.approx(2 / 2**0.5, abs=0.01)
+
+
 def test_破線の模様で描いた線を破線として出す(make_pdf, tmp_path):
     def draw(c):
         c.setDash(2, 1)
