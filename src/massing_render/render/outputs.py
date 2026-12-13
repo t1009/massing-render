@@ -72,6 +72,16 @@ def write_manifest(out: Path, m: Manifest) -> str | None:
     return None
 
 
+def main_images(folder: Path) -> dict[str, Path]:
+    """フォルダの本番の絵（カメラの名前をそろえた鍵 → パス）。作業用の画像と書きかけは除く。"""
+    out = {}
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".png") or name.endswith(".tmp.png") or _split(name):
+            continue
+        out[fold(name[:-4])] = folder / name
+    return out
+
+
 def _split(name: str) -> tuple[str, str] | None:
     """'eye_named.png' → ('eye', '_named')。作業用の画像でなければ None。"""
     if not name.endswith(".png"):

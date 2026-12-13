@@ -3,6 +3,7 @@
     massing-render check  条件ファイル.yaml [--out 出力先] [-v]
     massing-render render 条件ファイル.yaml [--preview] [--offline] [--scene-only] [--force] [--out 出力先] [-v]
     massing-render doctor
+    massing-render compare 前の版 今の版 [--out 出力先]
 
 終わりの番号: 0 = NG なし、1 = NG あり、2 = 入力が壊れている・出力先が使えない。
 """
@@ -100,6 +101,18 @@ def _parser() -> argparse.ArgumentParser:
     d = sub.add_parser("doctor", help="この PC で動かせるか（Python・部品・Blender・出力先・通信）")
     d.add_argument("--offline", action="store_true", help="通信を確かめない")
     d.set_defaults(func=cmd_doctor)
+
+    cp = sub.add_parser(
+        "compare", help="前の版と今の版（書き出しフォルダどうし、または画像どうし）を左右に並べる"
+    )
+    cp.add_argument("before", type=Path, help="前の版（書き出しフォルダか画像）")
+    cp.add_argument("after", type=Path, help="今の版（書き出しフォルダか画像）")
+    cp.add_argument(
+        "--out",
+        type=Path,
+        help="出力先。書かなければ、今の版の書き出しフォルダの中の compare/",
+    )
+    cp.set_defaults(func=cmd_compare)
     return p
 
 
@@ -331,6 +344,44 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     from massing_render.doctor import run_doctor
 
     return run_doctor(offline=args.offline)
+
+
+def cmd_compare(args: argparse.Namespace) -> int:
+    """compare: 前の版と今の版を並べる。並べられなければ 2。"""
+    from massing_render.compare import (
+        COMPARE_DIR,
+        CompareError,
+        compare_folders,
+        compare_images,
+        default_out,
+    )
+
+    before, after = args.before, args.after
+    try:
+        if before.is_dir() and after.is_dir():
+            result = compare_folders(before, after, args.out or default_out(after))
+        elif before.is_file() and after.is_file():
+            out = args.out
+            if out is None:
+                if not (after.parent / MANIFEST).is_file():
+                    raise CompareError(
+                        "画像どうしを並べるときは、--out で出力先を指定してください"
+                        "（今の絵が書き出しフォルダにあれば、その中の compare/ にします）"
+                    )
+                out = after.parent / COMPARE_DIR
+            result = compare_images(before, after, out)
+        else:
+            raise CompareError(
+                f"{before} と {after} は、書き出しフォルダどうしか画像どうしにしてください"
+            )
+    except (CompareError, OSError, ValueError) as e:
+        print(e, file=sys.stderr)
+        return EXIT_INPUT
+    for f in result.files:
+        print(f"並べ図: {f}")
+    for n in result.notes:
+        print(f"  [注意] {n}")
+    return EXIT_OK
 
 
 def main(argv: Sequence[str] | None = None) -> int:
