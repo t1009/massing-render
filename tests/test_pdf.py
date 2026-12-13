@@ -571,6 +571,14 @@ def test_BUG013回帰_資料フォルダの下のフォルダのPDFでも資料�
     assert read_pdf(path, out=tmp_path / "elsewhere").zoom.is_file()
 
 
+@pytest.mark.parametrize("box", [(50, 20, 50.01, 120), (50, 20, 150, 20.5)])
+def test_細すぎる範囲は分かる言葉で止める(make_pdf, tmp_path, box):
+    """幅 0.01 mm の範囲で、pypdfium2 の英語のエラー（Crop exceeds page dimensions）が出ていた。"""
+    path = make_pdf(lambda c: c.line(10, 20, 50, 20))
+    with pytest.raises(PdfReadError, match="細すぎ"):
+        read_pdf(path, box=box, out=tmp_path / "o")
+
+
 def test_表と拡大画像を書く(make_pdf, tmp_path):
     def draw(c):
         c.line(50, 100, 120, 100)

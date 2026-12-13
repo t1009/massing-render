@@ -47,6 +47,7 @@
 | 0.05 mm | `pdf/doc.py` `STRAIGHT_TOL` | 縦・横とみなす端どうしのずれ | 座標の丸めの分。1/100 で 5 mm。決め（実際の CAD の PDF での確認はまだ） |
 | 0.1 mm | `pdf/read.py` `SAME_POS` | 同じ位置の線とみなすずれ | 線の太さ（0.1〜0.5 mm）より小さく。決め（実際の CAD の PDF での確認はまだ） |
 | 0.2 mm | `pdf/read.py` `JOIN_GAP` | つながった線とみなすすき間 | CAD は1本の線を分けて書き出す。すき間の値は決め（測定なし） |
+| 1 mm | `pdf/read.py` `MIN_BOX` | 範囲（`--box`）の幅と高さの下限 | これより細いと読む線も文字も入らず、pypdfium2 が英語のエラー（Crop exceeds page dimensions）で落ちる（幅 0.01 mm で落ちた）。値は決め |
 | 8 mm / 4 mm / 3 本 | `DASH_PIECE` / `DASH_GAP` / `DASH_COUNT` | 短い線の並びを破線とみなす | よくある破線の模様より少し大きく決めた（実際の CAD の PDF での確認はまだ） |
 | 0.1 度 | `pdf/read.py` `_merge_slants` | 斜めの線で、同じ向きとみなす差 | 座標の丸めで、短い線ほど向きがぶれる。値は決め（測定なし） |
 | 80% / 文字の高さ × 2 | `FRAME_SHARE`・`_frame_by_rect` | 文字の枠の線とみなす | spec（枠の線を屋上の高さと読み違えた例）。記号の枠は文字に近い |

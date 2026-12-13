@@ -57,6 +57,8 @@ FRAME_SHARE = 0.8
 #: 拡大画像の長いほうの辺 [画素] と、拡大の上限 [画素/mm]
 ZOOM_PIXELS = 2400
 MAX_PX_PER_MM = 60.0
+#: 範囲（--box）の辺の下限 [mm]。これより細い範囲には読む線も文字も入らない
+MIN_BOX = 1.0
 #: 目盛りの余白 [画素]
 RULER = 56
 
@@ -632,6 +634,11 @@ def _read(
     if box[2] - box[0] <= 0 or box[3] - box[1] <= 0:
         raise PdfReadError(
             f"範囲 {x0}, {y0}, {x1}, {y1} が紙（{size[0]:.0f} x {size[1]:.0f} mm）にかかりません"
+        )
+    if min(box[2] - box[0], box[3] - box[1]) < MIN_BOX:
+        raise PdfReadError(
+            f"範囲 {x0}, {y0}, {x1}, {y1} が細すぎます（紙にかかる所が "
+            f"{box[2] - box[0]:.2f} x {box[3] - box[1]:.2f} mm）。幅も高さも {MIN_BOX:g} mm 以上にしてください"
         )
 
     # 縮尺は範囲でなくページ全体の文字から探す（表題欄は範囲の外にあることが多い）
