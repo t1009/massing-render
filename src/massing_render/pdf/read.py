@@ -29,7 +29,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from pdfplumber.utils import cluster_objects
-from shapely import STRtree
+from shapely import STRtree, unary_union
 from shapely.geometry import LineString, Polygon
 from shapely.geometry import box as shapely_box
 
@@ -61,6 +61,10 @@ MAX_PX_PER_MM = 60.0
 MIN_BOX = 1.0
 #: 目盛りの余白 [画素]
 RULER = 56
+#: ハッチングとみなす: 平行な線（向きの差 [度] まで）の、線と直角の向きの間隔の上限 [mm] と本数の下限
+HATCH_ANGLE = 0.5
+HATCH_PITCH = 3.0
+HATCH_COUNT = 5
 
 #: 数の候補: 符号（- − － + ±）と、カンマや小数点を含む数字の並び。前に数字・小数点・カンマがあれば数の途中
 NUMBER_RE = re.compile(r"(?<![\d.,])([-+\u2212\uff0d\u00b1]?)(\d[\d,]*(?:\.\d+)?)")
@@ -129,6 +133,22 @@ class SlantLine:
 
 
 @dataclass
+class Hatch:
+    """ハッチング（短い平行な斜めの線の並び）。斜めの線の表には入れず、1つにまとめる。座標は紙の mm。"""
+
+    no: str
+    #: 線の向き [度]（x の向きから左回り、0 以上 180 未満）
+    angle: float
+    count: int
+    #: 線と直角の向きの間隔（真ん中の値）[mm]
+    pitch: float
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+
+@dataclass
 class TextItem:
     """文字。座標は紙の mm（x0 は左端、x・y は真ん中）。"""
 
@@ -161,6 +181,7 @@ class PdfResult:
     px_per_mm: float = 0.0
     files: list[Path] = field(default_factory=list)
     slants: list[SlantLine] = field(default_factory=list)
+    hatches: list[Hatch] = field(default_factory=list)
 
     def to_pixel(self, x: float, y: float) -> tuple[int, int]:
         """紙の mm → 拡大画像の画素。"""
@@ -289,6 +310,42 @@ def _join_along(line: list[Slant], u: tuple[float, float], dashed: bool) -> list
             a, b = c, d
     out.append(_slant((a, b), dashed))
     return out
+
+
+def _hatches(slants: list[Slant]) -> tuple[list[Slant], list[list[Slant]]]:
+    """ハッチングを取り出す。返す値は（残りの斜めの線, ハッチングごとの線）。
+
+    実線で、向きが HATCH_ANGLE までそろった線を、両側に HATCH_PITCH の半分ずつ太らせて（端は伸ばさない）
+    重ね（shapely の unary_union）、つながった形ごとに HATCH_COUNT 本以上あればハッチングとする。
+    線と直角の向きに HATCH_PITCH まで近く、線に沿った向きで重なる線どうしがつながる。
+    同じ向きのハッチングでも、離れた2つの壁は別になる。
+    """
+    found: list[list[Slant]] = []
+    for group in _cluster([s for s in slants if not s.dashed], _angle, HATCH_ANGLE):
+        if len(group) < HATCH_COUNT:
+            continue
+        lines = [LineString([(s.x0, s.y0), (s.x1, s.y1)]) for s in group]
+        merged = unary_union([ln.buffer(HATCH_PITCH / 2, cap_style="flat") for ln in lines])
+        areas = list(getattr(merged, "geoms", [merged]))
+        members: list[list[Slant]] = [[] for _ in areas]
+        tree = STRtree(areas)
+        for s, ln in zip(group, lines, strict=True):
+            mid = ln.interpolate(0.5, normalized=True)
+            members[int(tree.query(mid, predicate="intersects")[0])].append(s)
+        found += [m for m in members if len(m) >= HATCH_COUNT]
+    taken = {id(s) for h in found for s in h}
+    return [s for s in slants if id(s) not in taken], found
+
+
+def _hatch(no: str, lines: list[Slant]) -> Hatch:
+    angle = float(np.mean([_angle(s) for s in lines]))
+    t = math.radians(angle)
+    off = sorted(-s.x0 * math.sin(t) + s.y0 * math.cos(t) for s in lines)
+    xs = [x for s in lines for x in (s.x0, s.x1)]
+    ys = [y for s in lines for y in (s.y0, s.y1)]
+    return Hatch(
+        no, angle, len(lines), float(np.median(np.diff(off))), min(xs), min(ys), max(xs), max(ys)
+    )
 
 
 def _slant(ends: Sequence[tuple[float, float]], dashed: bool) -> Slant:
@@ -494,6 +551,9 @@ def _zoom_image(page: Page, r: PdfResult) -> np.ndarray:
         px, py = r.to_pixel((sl.x0 + sl.x1) / 2, (sl.y0 + sl.y1) / 2)
         color = (200, 0, 160) if sl.dashed else (0, 90, 220)
         cv2.putText(img, sl.no, (px + 3, py - 3), font, 0.5, color, 1, cv2.LINE_AA)
+    for ht in r.hatches:
+        px, py = r.to_pixel((ht.x0 + ht.x1) / 2, (ht.y0 + ht.y1) / 2)
+        cv2.putText(img, ht.no, (px + 3, py - 3), font, 0.5, (150, 150, 150), 1, cv2.LINE_AA)
     return img
 
 
@@ -510,7 +570,7 @@ def _report(r: PdfResult, scale_note: str) -> str:
         + (f"。表示の向きから時計回りに {r.turned} 度回した" if r.turned else ""),
         f"- 範囲: x {x0:.1f}〜{x1:.1f} mm、y {y0:.1f}〜{y1:.1f} mm",
         f"- 縮尺: {scale_note}",
-        f"- 拡大画像: [{ZOOM}]({ZOOM})（線の番号つき。青は実線、紫は破線、灰色は文字の枠かもしれない線）",
+        f"- 拡大画像: [{ZOOM}]({ZOOM})（線の番号つき。青は実線、紫は破線、灰色は文字の枠かもしれない線とハッチング）",
     ]
     lines += [f"- 注意: {m}" for m in r.messages]
     s = r.scale
@@ -558,6 +618,22 @@ def _report(r: PdfResult, scale_note: str) -> str:
                 row += f" {sl.length_m(s):.3f} |"
             row += f" {sl.kind()} |"
             lines.append(row)
+    if r.hatches:
+        lines += [
+            "",
+            "## ハッチング",
+            "",
+            f"平行な短い線の並び（間隔 {HATCH_PITCH:g} mm まで・{HATCH_COUNT} 本以上）を1つにまとめ、"
+            "斜めの線の表には入れていません。断面の壁・地面などの塗りの模様です。",
+            "",
+            "| 番号 | 角度 [度] | 本数 | 間隔 [mm] | 範囲 x [mm] | 範囲 y [mm] |",
+            "| --- | ---: | ---: | ---: | --- | --- |",
+        ]
+        lines += [
+            f"| {h.no} | {h.angle:.2f} | {h.count} | {h.pitch:.2f} |"
+            f" {h.x0:.2f}〜{h.x1:.2f} | {h.y0:.2f}〜{h.y1:.2f} |"
+            for h in r.hatches
+        ]
     head = "| 文字 | x [mm] | y [mm] |" + (" x [m] | y [m] |" if s else "") + " 数 |"
     rule = "| --- | ---: | ---: |" + (" ---: | ---: |" if s else "") + " ---: |"
     lines += ["", "## 文字", "", head, rule]
@@ -687,10 +763,16 @@ def _read(
             nv += 1
             no = f"V{nv}"
         lines.append(Line(no, s.orient, s.pos, s.start, s.end, s.dashed, frame))
+    rest, hatched = _hatches(_clip_slants(all_slants, box))
     slants = [
         SlantLine(f"D{i}", s.x0, s.y0, s.x1, s.y1, s.dashed)
-        for i, s in enumerate(
-            sorted(_clip_slants(all_slants, box), key=lambda s: (-max(s.y0, s.y1), s.x0)), 1
+        for i, s in enumerate(sorted(rest, key=lambda s: (-max(s.y0, s.y1), s.x0)), 1)
+    ]
+    hatches = [
+        _hatch(f"HT{i}", h)
+        for i, h in enumerate(
+            sorted(hatched, key=lambda h: (-max(max(s.y0, s.y1) for s in h), min(s.x0 for s in h))),
+            1,
         )
     ]
     scale_words = {w.text for w in all_words if find_scales([w.text])}
@@ -721,6 +803,7 @@ def _read(
         json=out / JSON,
         px_per_mm=min(MAX_PX_PER_MM, ZOOM_PIXELS / longest),
         slants=slants,
+        hatches=hatches,
     )
     write_rgb(r.zoom, _zoom_image(pg, r))
     write_text_atomic(r.report, _report(r, scale_note))
@@ -734,17 +817,19 @@ def _read(
         "scales_found": r.scales_found,
         "lines": [asdict(ln) for ln in r.lines],
         "slants": [{**asdict(ln), "length": ln.length, "angle": ln.angle} for ln in r.slants],
+        "hatches": [asdict(h) for h in r.hatches],
         "words": [asdict(w) for w in r.words],
         "messages": r.messages,
     }
     write_text_atomic(r.json, json.dumps(data, ensure_ascii=False, indent=1))
     r.files = [r.zoom, r.report, r.json]
     log.info(
-        "%s %d ページ: 線 %d 本（斜め %d 本）、文字 %d 個",
+        "%s %d ページ: 線 %d 本（斜め %d 本）、ハッチング %d か所、文字 %d 個",
         r.path.name,
         r.page,
         len(lines) + len(slants),
         len(slants),
+        len(hatches),
         len(words),
     )
     return r

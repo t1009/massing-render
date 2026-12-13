@@ -460,6 +460,7 @@ def cmd_pdf(args: argparse.Namespace) -> int:
     print(
         f"{r.path.name} {r.page} ページ: 縮尺 {f'1/{r.scale}' if r.scale else '決めていない'}、"
         f"線 {len(r.lines)} 本、斜めの線 {len(r.slants)} 本、文字 {len(r.words)} 個"
+        + (f"、ハッチング {len(r.hatches)} か所（表の斜めの線には入れない）" if r.hatches else "")
     )
     for ln in r.lines[:30]:
         where = f"{'y' if ln.orient == 'h' else 'x'} {ln.pos:.2f} mm"

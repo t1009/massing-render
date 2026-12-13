@@ -36,7 +36,7 @@ vector coordinates, not from pixels; grey ones are flagged as frames around labe
 | `checkback` | Takes a perspective the client drew on (rescaled, JPEG, with margins or a screenshot), aligns it to the original (stretch, or SIFT + partial affine), extracts each mark, and looks up which part is under or inside it from the ID image |
 | `compare` | Puts the previous and current versions side by side |
 | `intake` | Indexes a folder of project documents (drawings, registry, minutes, photos) into `documents.yaml`, renders pages, lists values to cross-check between documents, and writes a template condition file |
-| `pdf` | Zooms into a region of a drawing PDF and lists horizontal, vertical and slanted lines and dimension texts in paper mm and in metres at the drawing's scale. Handles rotated pages, sideways drawings, two scales on one page, frames around labels, and dashed lines split into pieces |
+| `pdf` | Zooms into a region of a drawing PDF and lists horizontal, vertical and slanted lines and dimension texts in paper mm and in metres at the drawing's scale. Handles rotated pages, sideways drawings, two scales on one page, frames around labels, dashed lines split into pieces, and hatching (grouped into one row instead of flooding the slanted-line table) |
 | `doctor` | Checks Python, packages, Blender, the output folder, network and the asset cache |
 
 ## How it was built with Claude Code

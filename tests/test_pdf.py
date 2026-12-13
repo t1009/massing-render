@@ -458,6 +458,69 @@ def test_BUG005回帰_曲線の両端を直線と読まない(make_pdf, tmp_path
     assert len(v) == 1 and (v[0].start, v[0].end) == (pytest.approx(30), pytest.approx(50))
 
 
+def _hatch(c, x0, y0, w, h, ks):
+    """箱 (x0, y0, w, h) [mm] の中に、45 度の線 y - y0 = (x - x0) - k を引く（箱で切る）。"""
+    c.setLineWidth(0.1)
+    for k in ks:
+        xa = x0 + max(0, k)
+        xb = x0 + min(w, h + k)
+        c.line(xa, y0 + xa - x0 - k, xb, y0 + xb - x0 - k)
+    c.setLineWidth(0.25)
+
+
+def test_ハッチングは1つにまとめ_斜めの線の表に入れない(make_pdf, tmp_path):
+    # 断面の壁 40 x 100 mm に 45 度・x の向きに 2 mm おきのハッチング。k = -98, -96, …, 38 の 69 本
+    def draw(c):
+        c.rect(60, 30, 40, 100)
+        _hatch(c, 60, 30, 40, 100, range(-98, 40, 2))
+        c.line(120, 40, 180, 80)  # 本物の斜めの線（敷地の辺）
+
+    r = read_pdf(make_pdf(draw), out=tmp_path)
+    assert len(r.slants) == 1, f"ハッチングが斜めの線の表に入った: {len(r.slants)} 本"
+    assert r.slants[0].no == "D1"
+    _d(r, (120, 40), (180, 80))
+    assert len(r.hatches) == 1
+    ht = r.hatches[0]
+    assert ht.no == "HT1"
+    assert ht.count == 69
+    assert ht.angle == pytest.approx(45, abs=0.01)
+    assert ht.pitch == pytest.approx(2 / 2**0.5, abs=0.01)  # 線と直角の向きの間隔 1.414 mm
+    # 範囲は壁の箱（k = -98 の線は (60, 128)〜(62, 130)、k = 38 の線は (98, 30)〜(100, 32)）
+    assert (ht.x0, ht.y0, ht.x1, ht.y1) == (
+        pytest.approx(60, abs=0.05),
+        pytest.approx(30, abs=0.05),
+        pytest.approx(100, abs=0.05),
+        pytest.approx(130, abs=0.05),
+    )
+    report = r.report.read_text(encoding="utf-8")
+    assert "## ハッチング" in report and "| HT1 |" in report
+    data = json.loads(r.json.read_text(encoding="utf-8"))
+    assert len(data["slants"]) == 1
+    assert data["hatches"][0]["count"] == 69
+
+
+def test_離れた2つの壁のハッチングは別に数える(make_pdf, tmp_path):
+    def draw(c):
+        _hatch(c, 20, 30, 30, 60, range(-58, 30, 2))  # 44 本
+        _hatch(c, 200, 30, 30, 60, range(-58, 30, 2))
+
+    r = read_pdf(make_pdf(draw), out=tmp_path)
+    assert [h.count for h in r.hatches] == [44, 44]
+    assert not r.slants
+
+
+def test_間の広い平行な線や少ない平行な線はハッチングにしない(make_pdf, tmp_path):
+    def draw(c):
+        for i in range(6):  # 斜めの駐車の区画の線: x の向きに 12.5 mm おき（1/200 で 2.5 m）
+            c.line(20 + 12.5 * i, 20, 40 + 12.5 * i, 50)
+        c.line(150, 100, 250, 150)  # 屋根の勾配の2本（厚み 0.5 mm）
+        c.line(150, 100.5, 250, 150.5)
+
+    r = read_pdf(make_pdf(draw), out=tmp_path)
+    assert not r.hatches
+    assert len(r.slants) == 8
+
+
 def test_破線の模様で描いた線を破線として出す(make_pdf, tmp_path):
     def draw(c):
         c.setDash(2, 1)
