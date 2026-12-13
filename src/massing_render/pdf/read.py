@@ -759,6 +759,11 @@ def _read(
             if pg.has_images()
             else "このページに線がありません"
         )
+    elif not all_words:
+        messages.append(
+            "このページに文字がありません。文字が線や塗りの形になった図面かもしれません"
+            "（縮尺・寸法の文字は読めないので、縮尺は --scale で指定し、寸法は拡大画像で確かめてください）"
+        )
     inside = _clip(segs, box)
     inside.sort(key=lambda s: (s.orient, -s.pos if s.orient == "h" else s.pos, s.start))
     frames = frames_of(inside, all_words, rects)

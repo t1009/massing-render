@@ -563,6 +563,51 @@ def test_幅のある塗りの四角形は今までどおり両側の線にす�
     assert _h(r, 100).width == 0 and _h(r, 102).width == 0
 
 
+def test_図形の部品と拡大や回転の中の線も紙の座標で読む(make_pdf, tmp_path):
+    # CAD は繰り返す部品（窓など）を Form XObject にし、拡大・回転して置く。pdfplumber が座標を
+    # 変換しているかを守るテスト（試したときは読めていた）
+    def draw(c):
+        c.beginForm("window")  # 10 x 20 の窓。置く所の座標（mm）で描く
+        c.setLineWidth(0.25)
+        c.rect(0, 0, 10, 20)
+        c.endForm()
+        for i in range(3):
+            c.saveState()
+            c.translate(60 + 30 * i, 60)
+            c.scale(2, 1)  # 横に 2 倍 → 20 x 20
+            c.doForm("window")
+            c.restoreState()
+        c.saveState()
+        c.translate(200, 60)
+        c.rotate(90)
+        c.line(0, 0, 40, 0)  # 回した座標の横の線 → 紙の縦の線 x 200、y 60〜100
+        c.restoreState()
+
+    r = read_pdf(make_pdf(draw), out=tmp_path)
+    for y in (60, 80):
+        spans = sorted(
+            (round(ln.start, 1), round(ln.end, 1))
+            for ln in r.lines
+            if ln.orient == "h" and ln.pos == pytest.approx(y, abs=0.05)
+        )
+        assert spans == [(60, 80), (90, 110), (120, 140)]
+    for x in (60, 80, 90, 110, 120, 140):
+        v = _v(r, x)
+        assert (v.start, v.end) == (pytest.approx(60, abs=0.05), pytest.approx(80, abs=0.05))
+    v = _v(r, 200)
+    assert (v.start, v.end) == (pytest.approx(60, abs=0.05), pytest.approx(100, abs=0.05))
+    assert len(r.lines) == 13
+
+
+def test_文字がひとつもない図面は文字が形になっているかもと注意する(make_pdf, tmp_path):
+    def draw(c):
+        c.line(20, 30, 200, 30)
+        c.line(20, 30, 20, 130)
+
+    r = read_pdf(make_pdf(draw), out=tmp_path)
+    assert any("文字がありません" in m and "線や塗りの形" in m for m in r.messages), r.messages
+
+
 def test_破線の模様で描いた線を破線として出す(make_pdf, tmp_path):
     def draw(c):
         c.setDash(2, 1)
