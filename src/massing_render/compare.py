@@ -26,7 +26,7 @@ from massing_render.fileio import write_text_atomic
 from massing_render.imaging import read_rgb, write_rgb
 from massing_render.naming import fold
 from massing_render.render.outputs import MANIFEST, main_images
-from massing_render.workdir import is_within, repository_root
+from massing_render.workdir import documents_folders, is_within, repository_root
 
 log = logging.getLogger(__name__)
 
@@ -184,6 +184,10 @@ def _check_out(out: Path, forbidden: list[tuple[Path, str]]) -> None:
             raise CompareError(
                 f"出力先 {out} が元の絵と同じ場所（{folder}）です。元の絵のフォルダ（資料フォルダ）には書きません"
             )
+        if why == "documents" and is_within(out, folder):
+            raise CompareError(
+                f"出力先 {out} が、元の絵のある資料フォルダ（{folder}）の中です。資料フォルダには書きません"
+            )
 
 
 def compare_folders(before: Path, after: Path, out: Path) -> CompareResult:
@@ -239,6 +243,8 @@ def compare_images(before: Path, after: Path, out: Path) -> CompareResult:
         forbidden.append((img.parent, "same"))
         if not (img.parent / MANIFEST).is_file():
             forbidden.append((img.parent, "within"))
+        # 写真が資料フォルダの下のフォルダにあっても、資料フォルダ全体には書かない
+        forbidden += [(f, "documents") for f in documents_folders(img)[1:]]
     _check_out(out, forbidden)
     titles = (f"前: {before.name}", f"今: {after.name}")
     name = f"{after.stem}_vs_{before.stem}.png"

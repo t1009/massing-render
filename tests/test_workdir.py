@@ -5,7 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from massing_render.workdir import ENV_WORKDIR, OutputDirError, output_dir, workdir_root
+from massing_render.workdir import (
+    ENV_WORKDIR,
+    OutputDirError,
+    documents_folders,
+    output_dir,
+    workdir_root,
+)
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -52,3 +58,20 @@ def test_大文字小文字だけ違う資料フォルダも止める(tmp_path):
     docs.mkdir()
     with pytest.raises(OutputDirError):
         output_dir("a", out=Path(str(docs).upper()) / "out", forbidden=[docs])
+
+
+def test_資料フォルダを集める_壊れた一覧と関係のない一覧は数えない(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    monkeypatch.setenv(ENV_WORKDIR, str(work))
+    docs = tmp_path / "docs"
+    (docs / "drawings").mkdir(parents=True)
+    pdf = docs / "drawings" / "A-21.pdf"
+    for name, text in [
+        ("broken", "folder: [\n"),  # 壊れた一覧
+        ("other", f'folder: "{(tmp_path / "other").as_posix()}"\ndocuments: []\n'),
+        ("office", 'folder: "../../docs"\ndocuments: []\n'),  # 一覧からの相対パス
+    ]:
+        (work / name).mkdir(parents=True)
+        (work / name / "documents.yaml").write_text(text, encoding="utf-8")
+    got = [p.resolve() for p in documents_folders(pdf)]
+    assert got == [(docs / "drawings").resolve(), docs.resolve()]

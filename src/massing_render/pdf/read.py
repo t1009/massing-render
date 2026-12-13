@@ -33,7 +33,7 @@ from shapely.geometry import box as shapely_box
 from massing_render.fileio import write_text_atomic
 from massing_render.imaging import write_rgb
 from massing_render.pdf.doc import Page, PdfError, Segment, Slant, Word, find_scales
-from massing_render.workdir import is_within, repository_root, workdir_root
+from massing_render.workdir import documents_folders, is_within, repository_root, workdir_root
 
 log = logging.getLogger(__name__)
 
@@ -525,10 +525,11 @@ def _check_out(out: Path, path: Path) -> None:
     repo = repository_root()
     if repo is not None and is_within(out, repo):
         raise PdfReadError(f"出力先 {out} がリポジトリの中です")
-    if is_within(out, path.parent):
-        raise PdfReadError(
-            f"出力先 {out} が資料のフォルダ（{path.parent}）の中です。資料のフォルダには書きません"
-        )
+    for folder in documents_folders(path):
+        if is_within(out, folder):
+            raise PdfReadError(
+                f"出力先 {out} が資料のフォルダ（{folder}）の中です。資料のフォルダには書きません"
+            )
 
 
 def read_pdf(

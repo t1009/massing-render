@@ -7,11 +7,18 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Iterable
 from pathlib import Path
 
+import yaml
+
+log = logging.getLogger(__name__)
+
 ENV_WORKDIR = "MASSING_RENDER_WORKDIR"
+#: intake の資料一覧のファイル名（intake.INDEX と同じ。循環 import を避けてここにも置く）
+INDEX_NAME = "documents.yaml"
 
 
 class OutputDirError(Exception):
@@ -61,3 +68,45 @@ def output_dir(
                 f"出力先 {target} が資料フォルダ（{folder}）の中です。資料フォルダには書きません"
             )
     return target
+
+
+def _index_folder(index: Path) -> Path | None:
+    """資料一覧が指す資料フォルダ（folder:、なければ一覧のあるフォルダ）。読めなければ None。"""
+    try:
+        data = yaml.safe_load(index.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
+        log.debug("資料一覧 %s を読めないので、守る範囲に入れません: %s", index, e)
+        return None
+    folder = data.get("folder") if isinstance(data, dict) else None
+    if isinstance(folder, str) and folder:
+        return (index.parent / folder).resolve()
+    return index.parent.resolve()
+
+
+def documents_folders(source: Path) -> list[Path]:
+    """資料（PDF・写真）から、書いてはいけない資料フォルダを集める。
+
+    - 資料のあるフォルダ
+    - 資料のあるフォルダとその上のフォルダのうち、資料一覧（documents.yaml）があるもの（の folder:）
+    - 作業フォルダの ``<名前>/documents.yaml`` のうち、folder: が資料を含むもの
+
+    資料が資料フォルダの下のフォルダ（``資料/図面/A-21.pdf``）にあっても、資料フォルダ全体を守るため。
+    """
+    source = Path(source)
+    found = [source.parent]
+    for folder in [source.parent, *source.parent.resolve().parents]:
+        index = folder / INDEX_NAME
+        if index.is_file():
+            target = _index_folder(index)
+            if target is not None and is_within(source, target):
+                found.append(target)
+    root = workdir_root()
+    if root.is_dir():
+        for index in root.glob(f"*/{INDEX_NAME}"):
+            target = _index_folder(index)
+            if target is not None and is_within(source, target):
+                found.append(target)
+    unique: dict[Path, Path] = {}
+    for f in found:
+        unique.setdefault(_norm(f), f)
+    return list(unique.values())

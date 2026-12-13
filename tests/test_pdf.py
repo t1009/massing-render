@@ -459,6 +459,32 @@ def test_既定の出力先は作業フォルダで_資料のフォルダには�
         read_pdf(path, out=path.parent / "out")
 
 
+def test_BUG013回帰_資料フォルダの下のフォルダのPDFでも資料フォルダに書かない(
+    make_pdf, tmp_path, monkeypatch
+):
+    """PDF が資料フォルダの下のフォルダ（docs/drawings/）にあっても、資料フォルダ全体を守る。"""
+    from massing_render.workdir import ENV_WORKDIR
+
+    work = tmp_path / "work"
+    monkeypatch.setenv(ENV_WORKDIR, str(work))
+    path = make_pdf(lambda c: c.line(10, 20, 50, 20), name="A-21.pdf", folder="docs/drawings")
+    docs = tmp_path / "docs"
+    # intake の一覧が作業フォルダにあり、folder: で資料フォルダを指す
+    (work / "office").mkdir(parents=True)
+    (work / "office" / "documents.yaml").write_text(
+        f'folder: "{docs.as_posix()}"\ndocuments: []\n', encoding="utf-8"
+    )
+    with pytest.raises(PdfReadError, match="資料"):
+        read_pdf(path, out=docs / "out")
+    # 一覧が資料フォルダの中にある（folder: なし）ときも、そのフォルダを守る
+    (work / "office" / "documents.yaml").unlink()
+    (docs / "documents.yaml").write_text("documents: []\n", encoding="utf-8")
+    with pytest.raises(PdfReadError, match="資料"):
+        read_pdf(path, out=docs / "out")
+    # 資料フォルダの外ならよい
+    assert read_pdf(path, out=tmp_path / "elsewhere").zoom.is_file()
+
+
 def test_表と拡大画像を書く(make_pdf, tmp_path):
     def draw(c):
         c.line(50, 100, 120, 100)

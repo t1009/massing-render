@@ -103,6 +103,30 @@ def test_出力先が元の絵の所なら止める_資料フォルダに書か�
             compare_images(photos / "photo.jpg", tmp_path / "eye.png", out)
 
 
+def test_BUG013回帰_写真が資料フォルダの下のフォルダにあっても資料フォルダに書かない(
+    tmp_path, monkeypatch
+):
+    from massing_render.workdir import ENV_WORKDIR
+
+    work = tmp_path / "work"
+    monkeypatch.setenv(ENV_WORKDIR, str(work))
+    docs = tmp_path / "docs"
+    (docs / "photos").mkdir(parents=True)
+    _img(docs / "photos" / "photo.jpg", (90, 90, 90))
+    (tmp_path / "render").mkdir()
+    _img(tmp_path / "render" / "eye.png", (100, 120, 140))
+    (work / "office").mkdir(parents=True)
+    (work / "office" / "documents.yaml").write_text(
+        f'folder: "{docs.as_posix()}"\ndocuments: []\n', encoding="utf-8"
+    )
+    with pytest.raises(CompareError, match="資料フォルダ"):
+        compare_images(docs / "photos" / "photo.jpg", tmp_path / "render" / "eye.png", docs / "cmp")
+    r = compare_images(
+        docs / "photos" / "photo.jpg", tmp_path / "render" / "eye.png", tmp_path / "cmp"
+    )
+    assert r.files
+
+
 # --- 作り直しの片付け --------------------------------------------------------------
 
 
