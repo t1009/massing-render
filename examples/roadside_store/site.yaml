@@ -1,0 +1,134 @@
+# 見本: ロードサイドの店舗（架空の物件）
+#
+# 平屋の店舗。正面にガラス・庇・ルーバー・看板、ポール看板、駐車場の列。
+# 看板とポール看板の高さは打合せで仮に決めた値なので「仮置き」にし、check で要確認に出る様子を見せる。
+#
+# 座標はメートル、x が右（東）、y が上（北）。敷地の南の辺（辺0）が道路に面する。
+#
+# 手で計算した、check の答え:
+#   敷地  60 x 45 = 2,700 ㎡。登記 2,712.35 ㎡ との差 12.35 ㎡ = 0.46%（許容 1%）→ OK
+#   建築面積  本体 36 x 20 = 720 ㎡（庇は入れない）。720 / 2,700 = 26.67%（上限 60%）→ OK
+#   容積率  延床面積 702.40 ㎡（資料）/ 2,700 = 26.01%（上限 200%）→ OK
+#   高さ  いちばん高いのは屋根のパラペット 6.6 m（制限 10 m）→ OK
+#   駐車台数  14 + 14 + 6 = 34 台、資料 34 台 → OK
+#   根拠  仮置き 7 個（外装の看板の高さ、ポール看板の高さと板、周りの建物 2 棟の外形と高さ）→ 要確認
+
+name: roadside_store
+description: 見本の架空の物件。郊外の幹線道路に面した平屋の店舗。
+
+documents: documents.yaml
+
+site:
+  outline: {value: [[0, 0], [60, 0], [60, 45], [0, 45]], source: "A-01: 敷地求積表"}
+  registered_area: {value: 2712.35, source: "R-01: 地積"}
+  road_edges: [0]
+  north: {value: 0, source: "A-01: 方位記号"}
+
+law:
+  coverage_max: {value: 0.6, source: "B-01: 建ぺい率"}
+  floor_area_ratio_max: {value: 2.0, source: "B-01: 容積率"}
+  height_max: {value: 10.0, source: "B-01: 高さの制限"}
+
+building:
+  # 辺0 は南の面（正面）: (12,25) → (48,25)、長さ 36 m
+  outline: {value: [[12, 25], [48, 25], [48, 45], [12, 45]], source: "A-01: 建物の外形"}
+  height:
+    value: 6.0
+    source: "A-05: 南立面 本体天端"
+    cross: {value: 6.0, source: "A-06: 断面 A-A"}
+  floors: {value: 1, source: "A-02: 平面図"}
+  front_edge: 0
+  floor_area: {value: 702.40, source: "B-01: 延べ面積"}
+  building_area: {value: 720.00, source: "B-01: 建築面積"}
+  material: wall
+  facades:
+    - kind: glass
+      edge: 0
+      along: {value: [4, 20], source: "A-05: 南立面 X2〜X5"}
+      z: {value: [0, 3.0], source: "A-05: 南立面"}
+      panes: 8
+      material: glass
+    - kind: louver
+      edge: 0
+      along: {value: [22, 34], source: "A-05: 南立面 X5〜X7"}
+      z: {value: [1.0, 5.5], source: "A-05: 南立面"}
+      material: louver
+    - kind: sign
+      edge: 0
+      along: {value: [6, 18], source: "A-05: 南立面 看板"}
+      z: {value: [3.8, 5.2], source: "M-01: 看板の高さは仮", provisional: true}
+      material: sign_face
+
+volumes:
+  - name: canopy_front
+    kind: canopy
+    # 本体の正面から 2.5 m 出る。配置図の破線（庇のライン）から取る
+    outline: {value: [[14, 22.5], [34, 22.5], [34, 25], [14, 25]], source: "A-01: 庇の破線"}
+    bottom: {value: 3.0, source: "A-05: 南立面 庇下端"}
+    top: {value: 3.3, source: "A-05: 南立面 庇上端"}
+    material: canopy_metal
+    reason: 正面の庇（A-05 南立面、A-01 配置図の破線）
+
+roofs:
+  - name: roof_main
+    on: body
+    parapet_top: {value: 6.6, source: "A-05: 南立面 パラペット天端"}
+    slope:
+      edge: 0
+      start: {value: 5.6, source: "A-06: 断面 A-A 屋根 南端"}
+      end: {value: 6.1, source: "A-06: 断面 A-A 屋根 北端"}
+
+signs:
+  - name: pole_sign
+    position: {value: [2.5, 2.5], source: "A-01: ポール看板の位置"}
+    height: {value: 9.0, source: "M-01: ポール看板は 9 m 程度", provisional: true}
+    board: {value: [2.4, 3.6], source: "M-01: 板の大きさは仮", provisional: true}
+
+parking:
+  rows:
+    # 南の列: x 6〜41、y 4〜9
+    - {origin: {value: [6, 4], source: "A-01"}, angle: 0, count: {value: 14, source: "A-01"},
+       width: {value: 2.5, source: "A-01"}, depth: {value: 5.0, source: "A-01"}}
+    # 中の列: x 6〜41、y 15〜20（通路は 6 m）
+    - {origin: {value: [6, 15], source: "A-01"}, angle: 0, count: {value: 14, source: "A-01"},
+       width: {value: 2.5, source: "A-01"}, depth: {value: 5.0, source: "A-01"}}
+    # 東の列: +y へ並び、左（西）へ伸びる。x 49〜54、y 10〜25
+    - {origin: {value: [54, 10], source: "A-01"}, angle: 90, count: {value: 6, source: "A-01"},
+       width: {value: 2.5, source: "A-01"}, depth: {value: 5.0, source: "A-01"}}
+  count: {value: 34, source: "A-01: 駐車台数"}
+
+roads:
+  - kind: road
+    outline: {value: [[-20, -14], [80, -14], [80, -3], [-20, -3]], source: "A-01: 道路幅員 11 m"}
+  - kind: sidewalk
+    outline: {value: [[-20, -3], [80, -3], [80, 0], [-20, 0]], source: "A-01: 歩道 3 m"}
+    step: {value: 0.15, source: "A-01: 歩道の段差"}
+
+surroundings:
+  # 地図から取った目安なので仮置き
+  - name: east_shop
+    outline: {value: [[64, 6], [82, 6], [82, 30], [64, 30]], source: "MAP-01", provisional: true}
+    height: {value: 7.0, source: "MAP-01: 2階建ての目安", provisional: true}
+  - name: west_house
+    outline: {value: [[-16, 20], [-5, 20], [-5, 31], [-16, 31]], source: "MAP-01", provisional: true}
+    height: {value: 8.0, source: "MAP-01: 2階建ての目安", provisional: true}
+
+materials:
+  wall: {color: "#D9D6CF", texture: plaster, texture_strength: 0.4}
+  glass: {color: "#8FA3AD"}
+  louver: {color: "#6B5E4F", texture: wood, texture_strength: 0.6}
+  sign_face: {color: "#B8322A"}
+  canopy_metal: {color: "#3A3A3A"}
+
+cameras:
+  - {name: eye_front, kind: eye, aspect: 2.2}  # 低く横に長い建物なので横長
+  - {name: aerial_se, kind: aerial, aspect: 1.6}
+  - {name: front_elev, kind: front_ortho, aspect: 2.5}
+
+light:
+  when: 2026-06-21 14:00:00+09:00
+  latitude: 35.0
+  longitude: 137.0
+  mode: day
+
+look: normal

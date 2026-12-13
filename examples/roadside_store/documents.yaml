@@ -1,0 +1,14 @@
+# 資料一覧（架空の物件）。この一覧が正本。
+# 条件ファイルの根拠（source）はここの id を指す。read: false の資料を根拠に書くと check で NG になる。
+documents:
+  - {id: A-01, title: 配置図 1/200, kind: drawing, use: shape, read: true, file: drawings/A-01.pdf}
+  - {id: A-02, title: 平面図 1/100, kind: drawing, use: shape, read: true, file: drawings/A-02.pdf}
+  - {id: A-05, title: 南立面図 1/100, kind: drawing, use: shape, read: true, file: drawings/A-05.pdf}
+  - {id: A-06, title: 断面図 1/100, kind: drawing, use: shape, read: true, file: drawings/A-06.pdf}
+  - {id: B-01, title: 建築計画概要, kind: other, use: shape, read: true, file: B-01.pdf}
+  - {id: R-01, title: 登記事項（土地）, kind: registry, use: shape, read: true, file: R-01.pdf}
+  - {id: M-01, title: 打合せ記録 2026-11-20, kind: minutes, use: presentation, read: true, file: M-01.md}
+  - {id: MAP-01, title: 地理院地図の写し（周りの建物の目安）, kind: map, use: presentation, read: true,
+     file: map/MAP-01.png, note: "国土地理院 地理院地図。取得日時は MAP-01.json"}
+  - {id: P-01, title: 同じチェーンの既存店の写真, kind: photo, use: reference, read: false,
+     note: 答え合わせ用。形は取らない}
