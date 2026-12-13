@@ -1,5 +1,6 @@
-"""check コマンドのテスト。"""
+"""check・render コマンドのテスト。"""
 
+import pytest
 import yaml
 
 from massing_render.cli import main
@@ -114,9 +115,100 @@ def test_render_書き出しの注意をレポートに出す(tmp_path, monkeypa
     assert "道路" in report
 
 
-def test_render_Blenderでの書き出しはまだ(tmp_path, monkeypatch, base_config, capsys):
+class _FakeBlender:
+    """Blender の代わり。scene.json を受け取り、カメラごとの画像を書いたことにする。"""
+
+    def __init__(self):
+        self.scenes = []
+
+    def __call__(self, blender, scene_path, out, **kw):
+        import json
+
+        from massing_render.render.runner import RenderOutput
+
+        scene = json.loads(scene_path.read_text(encoding="utf-8"))
+        self.scenes.append(scene)
+        images = []
+        for c in scene["cameras"]:
+            p = out / f"{c['name']}.png"
+            p.write_bytes(b"png")
+            images.append(p)
+        (out / "scene.blend").write_bytes(b"blend")
+        (out / "blender.log").write_text("log", encoding="utf-8")
+        return RenderOutput(images, out / "scene.blend", "OPTIX", "5.3.1", 3.0, out / "blender.log")
+
+
+def _blender(monkeypatch, tmp_path, found=True):
+    from massing_render import cli
+
+    fake = _FakeBlender()
+    exe = tmp_path / "blender.exe"
+    monkeypatch.setattr(cli, "find_blender", lambda: exe if found else None)
+    monkeypatch.setattr(cli, "run_blender", fake)
+    monkeypatch.setenv("MASSING_RENDER_ASSETS", str(tmp_path / "assets"))
+    return fake
+
+
+def test_render_Blenderで書き出す(tmp_path, monkeypatch, base_config, capsys):
     monkeypatch.setenv(ENV_WORKDIR, str(tmp_path / "work"))
-    code = main(["render", str(_write(tmp_path, base_config))])
+    fake = _blender(monkeypatch, tmp_path)
+    base_config["cameras"] = [{"name": "eye", "kind": "eye"}]
+    code = main(["render", str(_write(tmp_path, base_config)), "--offline"])
+    assert code == 0
+    out = tmp_path / "work" / "test_site"
+    assert (out / "eye.png").is_file()
+    report = (out / "report.md").read_text(encoding="utf-8")
+    for name in ("eye.png", "scene.blend", "scene.json", "blender.log"):
+        assert name in report
+    assert "OPTIX" in report and "5.3.1" in report
+    # 通信しない指定で取り置きがないので、質感は色だけ（注意に出る）
+    assert all(m["texture_files"] is None for m in fake.scenes[0]["materials"].values())
+    assert "通信しない" in report
+    assert "eye.png" in capsys.readouterr().out
+
+
+def test_render_下見は小さく少なく(tmp_path, monkeypatch, base_config):
+    from massing_render.cli import PREVIEW_SAMPLES, PREVIEW_WIDTH
+
+    monkeypatch.setenv(ENV_WORKDIR, str(tmp_path / "work"))
+    fake = _blender(monkeypatch, tmp_path)
+    base_config["cameras"] = [{"name": "eye", "kind": "eye"}]
+    main(["render", str(_write(tmp_path, base_config)), "--offline", "--preview"])
+    scene = fake.scenes[0]
+    assert scene["render"]["samples"] == PREVIEW_SAMPLES
+    w, h = scene["cameras"][0]["resolution"]
+    assert w == PREVIEW_WIDTH
+    # 横縦の比は変えない
+    assert w / h == pytest.approx(16 / 10, rel=0.01)
+
+
+def test_render_Blenderがなければ2で終わり_scene_jsonは残す(
+    tmp_path, monkeypatch, base_config, capsys
+):
+    monkeypatch.setenv(ENV_WORKDIR, str(tmp_path / "work"))
+    _blender(monkeypatch, tmp_path, found=False)
+    code = main(["render", str(_write(tmp_path, base_config)), "--offline"])
     assert code == 2
-    assert "--scene-only" in capsys.readouterr().err
-    assert not (tmp_path / "work").exists()
+    err = capsys.readouterr().err
+    assert "Blender" in err and "MASSING_RENDER_BLENDER" in err
+    assert (tmp_path / "work" / "test_site" / "scene.json").is_file()
+
+
+def test_render_Blenderが失敗したら2で終わりレポートに残す(
+    tmp_path, monkeypatch, base_config, capsys
+):
+    from massing_render import cli
+    from massing_render.render.runner import BlenderError
+
+    monkeypatch.setenv(ENV_WORKDIR, str(tmp_path / "work"))
+    _blender(monkeypatch, tmp_path)
+
+    def fail(*a, **kw):
+        raise BlenderError("Blender が失敗しました（テスト）")
+
+    monkeypatch.setattr(cli, "run_blender", fail)
+    code = main(["render", str(_write(tmp_path, base_config)), "--offline"])
+    assert code == 2
+    assert "失敗" in capsys.readouterr().err
+    report = (tmp_path / "work" / "test_site" / "report.md").read_text(encoding="utf-8")
+    assert "失敗" in report

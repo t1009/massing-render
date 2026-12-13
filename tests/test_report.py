@@ -69,3 +69,22 @@ def test_書き出したもの(base_config):
     text = _report(base_config)
     assert "## 書き出したもの" in text
     assert "out/report.md" in text.replace("\\", "/")
+
+
+def test_使った素材と作者(base_config):
+    credits = [
+        {
+            "asset_id": "plaster_grey_04",
+            "name": "Plaster Grey 04",
+            "authors": ["Rob Tuytel"],
+            "license": "CC0",
+            "url": "https://polyhaven.com/a/plaster_grey_04",
+        }
+    ]
+    text = _report(base_config, command="render", credits=credits)
+    assert "## 使った素材" in text
+    assert "| Plaster Grey 04（plaster_grey_04） | Rob Tuytel | CC0 |" in text
+
+
+def test_素材を使わなければ素材の節を出さない(base_config):
+    assert "## 使った素材" not in _report(base_config)

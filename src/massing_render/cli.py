@@ -1,7 +1,8 @@
 """コマンドの入口。
 
     massing-render check  条件ファイル.yaml [--out 出力先] [-v]
-    massing-render render 条件ファイル.yaml --scene-only [--force] [--out 出力先] [-v]
+    massing-render render 条件ファイル.yaml [--preview] [--offline] [--scene-only] [--force] [--out 出力先] [-v]
+    massing-render doctor
 
 終わりの番号: 0 = NG なし、1 = NG あり、2 = 入力が壊れている・出力先が使えない。
 """
@@ -18,11 +19,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from massing_render import __version__
+from massing_render.assets.polyhaven import Assets, assets_dir, ensure_assets
 from massing_render.check.findings import Level
 from massing_render.check.report import render_report
 from massing_render.check.run import CheckResult, evaluate
 from massing_render.config.load import ConfigError, LoadedConfig, load_config
 from massing_render.fileio import write_text_atomic
+from massing_render.render.runner import ENV_BLENDER, BlenderError, find_blender, run_blender
+from massing_render.scene.assets import attach_assets, wanted_assets
 from massing_render.scene.build import build_scene, write_scene
 from massing_render.workdir import ENV_WORKDIR, OutputDirError, output_dir
 
@@ -31,6 +35,10 @@ log = logging.getLogger("massing_render")
 EXIT_OK = 0
 EXIT_NG = 1
 EXIT_INPUT = 2
+
+#: 下見（--preview）の横の画素数とサンプル数
+PREVIEW_WIDTH = 640
+PREVIEW_SAMPLES = 16
 
 
 def _add_common(p: argparse.ArgumentParser) -> None:
@@ -65,9 +73,23 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument(
         "--scene-only",
         action="store_true",
-        help="Blender を動かさず、Blender に渡す scene.json までを書き出す",
+        help="Blender を動かさず、Blender に渡す scene.json までを書き出す（素材も取りに行かない）",
+    )
+    r.add_argument(
+        "--preview",
+        action="store_true",
+        help=f"下見。横 {PREVIEW_WIDTH} 画素・{PREVIEW_SAMPLES} サンプルで速く書き出す",
+    )
+    r.add_argument(
+        "--offline",
+        action="store_true",
+        help="素材を取りに行かない。取り置きにない素材は色だけ・空はグラデーションにする",
     )
     r.set_defaults(func=cmd_render)
+
+    d = sub.add_parser("doctor", help="この PC で動かせるか（Python・部品・Blender・出力先・通信）")
+    d.add_argument("--offline", action="store_true", help="通信を確かめない")
+    d.set_defaults(func=cmd_doctor)
     return p
 
 
@@ -96,7 +118,14 @@ def _prepare(args: argparse.Namespace) -> _Run | int:
 
 
 def _write_report(
-    run: _Run, command: str, written: list[Path], *, forced: bool = False, notes: Sequence[str] = ()
+    run: _Run,
+    command: str,
+    written: list[Path],
+    *,
+    forced: bool = False,
+    notes: Sequence[str] = (),
+    render_info: Sequence[tuple[str, str]] = (),
+    credits: Sequence[dict] = (),
 ) -> Path:
     report = run.out / "report.md"
     text = render_report(
@@ -109,6 +138,8 @@ def _write_report(
         command=command,
         forced=forced,
         notes=notes,
+        render_info=render_info,
+        credits=credits,
     )
     write_text_atomic(report, text)
     log.info("レポートを書きました: %s", report)
@@ -137,15 +168,28 @@ def cmd_check(args: argparse.Namespace) -> int:
     return EXIT_NG if run.result.worst is Level.NG else EXIT_OK
 
 
+def _preview(scene: dict) -> None:
+    """下見: 横の画素数とサンプル数を下げる（横縦の比は変えない）。"""
+    scene["render"]["width"] = PREVIEW_WIDTH
+    scene["render"]["samples"] = PREVIEW_SAMPLES
+    for c in scene["cameras"]:
+        w, h = c["resolution"]
+        c["resolution"] = [PREVIEW_WIDTH, max(1, round(PREVIEW_WIDTH * h / w))]
+
+
+def _blender_render(scene_path: Path, out: Path):
+    blender = find_blender()
+    if blender is None:
+        raise BlenderError(
+            "Blender が見つかりません。Blender を入れるか、環境変数 "
+            f"{ENV_BLENDER} に blender の実行ファイルの場所を書いてください。"
+            "scene.json までは書きました"
+        )
+    return run_blender(blender, scene_path, out)
+
+
 def cmd_render(args: argparse.Namespace) -> int:
     """render: check を通してから書き出す。NG があれば書き出さない（--force のときだけ書き出す）。"""
-    if not args.scene_only:
-        print(
-            "Blender での書き出しは段階2b で作ります。いまは --scene-only で、"
-            "Blender に渡す scene.json までを書き出せます",
-            file=sys.stderr,
-        )
-        return EXIT_INPUT
     run = _prepare(args)
     if isinstance(run, int):
         return run
@@ -156,6 +200,7 @@ def cmd_render(args: argparse.Namespace) -> int:
         print("NG があるので書き出しません。レポートを見て条件ファイルを直してください")
         print(f"レポート: {report}")
         return EXIT_NG
+    forced = ng and args.force
 
     try:
         scene = build_scene(run.loaded.config)
@@ -163,17 +208,73 @@ def cmd_render(args: argparse.Namespace) -> int:
         print(f"書き出しの準備ができません: {e}", file=sys.stderr)
         return EXIT_INPUT
     scene_path = run.out / "scene.json"
+
+    assets = Assets()
+    if not args.scene_only:
+        textures, sky = wanted_assets(scene)
+        assets = ensure_assets(textures, sky, assets_dir(), offline=args.offline)
+        attach_assets(scene, assets)
+        if args.preview:
+            _preview(scene)
     write_scene(scene, scene_path)
-    forced = ng and args.force
-    report = _write_report(run, "render", [scene_path], forced=forced, notes=scene["notes"])
+    written: list[Path] = [scene_path]
+    notes = list(scene["notes"])
+    credits = scene.get("assets", [])
+
+    if args.scene_only:
+        report = _write_report(run, "render", written, forced=forced, notes=notes)
+        _finish(run, forced, notes)
+        print(f"scene.json: {scene_path}")
+        print(f"レポート: {report}")
+        return EXIT_OK
+
+    try:
+        output = _blender_render(scene_path, run.out)
+    except BlenderError as e:
+        first = str(e).splitlines()[0]
+        log_path = run.out / "blender.log"
+        if log_path.is_file():
+            written.append(log_path)
+        report = _write_report(
+            run, "render", written, forced=forced, notes=[*notes, first], credits=credits
+        )
+        _finish(run, forced, notes)
+        print(e, file=sys.stderr)
+        print(f"レポート: {report}")
+        return EXIT_INPUT
+
+    written += output.images
+    written += [p for p in (output.blend, output.log) if p is not None]
+    info = [
+        ("Blender", output.blender_version),
+        ("装置", output.device),
+        ("Blender の時間", f"{output.seconds:.1f} 秒"),
+        ("下見", "はい（小さく、サンプルを減らして書き出し）" if args.preview else "いいえ"),
+        ("素材", "通信しない指定" if args.offline else "取り置き（なければ Poly Haven から取る）"),
+    ]
+    report = _write_report(
+        run, "render", written, forced=forced, notes=notes, render_info=info, credits=credits
+    )
+    _finish(run, forced, notes)
+    for img in output.images:
+        print(f"画像: {img}")
+    print(f"レポート: {report}")
+    return EXIT_OK
+
+
+def _finish(run: _Run, forced: bool, notes: Sequence[str]) -> None:
     _print_summary("render", run)
     if forced:
         print("強制の指定（--force）で、NG があるまま書き出しました。レポートに残しています")
-    for n in scene["notes"]:
+    for n in notes:
         print(f"  [注意] {n}")
-    print(f"scene.json: {scene_path}")
-    print(f"レポート: {report}")
-    return EXIT_OK
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    """doctor: この PC で動かせるかを確かめる。NG があれば 1。"""
+    from massing_render.doctor import run_doctor
+
+    return run_doctor(offline=args.offline)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

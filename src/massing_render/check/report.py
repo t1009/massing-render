@@ -6,8 +6,9 @@
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from massing_render.check.findings import Level
 from massing_render.check.rules import format_value, limit_pct, m2, pct
@@ -34,8 +35,13 @@ def render_report(
     command: str = "check",
     forced: bool = False,
     notes: Sequence[str] = (),
+    render_info: Sequence[tuple[str, str]] = (),
+    credits: Sequence[Mapping[str, Any]] = (),
 ) -> str:
-    """レポートの Markdown を作る。command は check か render。"""
+    """レポートの Markdown を作る。command は check か render。
+
+    render_info は書き出しの様子（Blender の版・装置・時間など）、credits は使った素材と作者。
+    """
     cfg, m = result.config, result.measurements
     lines: list[str] = [f"# {command} レポート: {cfg.name}", ""]
     if forced:
@@ -103,6 +109,28 @@ def render_report(
     if notes:
         lines += ["", "## 書き出しの注意", ""]
         lines += [f"- {cell(n)}" for n in notes]
+
+    if render_info:
+        lines += ["", "## 書き出し", "", "| 項目 | 内容 |", "| --- | --- |"]
+        lines += [_row(k, v) for k, v in render_info]
+
+    if credits:
+        lines += [
+            "",
+            "## 使った素材",
+            "",
+            "| 素材 | 作者 | 利用条件 | 出典 |",
+            "| --- | --- | --- | --- |",
+        ]
+        for c in credits:
+            lines.append(
+                _row(
+                    f"{c['name']}（{c['asset_id']}）",
+                    "、".join(c["authors"]),
+                    c["license"],
+                    c["url"],
+                )
+            )
 
     lines += ["", "## 書き出したもの", ""]
     lines += [f"- {cell(p)}" for p in written]
