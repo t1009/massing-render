@@ -292,6 +292,38 @@ def test_枠が近くに2つあれば近いほうの文字の枠にする(make_p
     assert _h(r, 155).frame_of == "PH"
 
 
+def test_文字と線が多い図面でも枠の文字を速く探す():
+    """文字 2500 個・線 7500 本。線ごとに全部の文字と四角形を見ると数秒かかる（O(線×文字)）。
+
+    正解は描き方から決める: 四角形の辺（下と右）はその中の文字、半分は四角形なしで線だけの枠
+    （近い文字で探す）、枠でない線は None。
+    """
+    import time
+
+    from massing_render.pdf.doc import Segment, Word
+    from massing_render.pdf.read import frames_of
+
+    words, rects, segs, want = [], [], [], []
+    for i in range(50):
+        for j in range(50):
+            x, y = i * 20.0, j * 10.0
+            label = f"{i}-{j}"
+            words.append(Word(label, x + 1, y + 1, x + 6, y + 4))
+            if (i + j) % 2 == 0:
+                rects.append((x, y, x + 7, y + 5))
+            segs += [
+                Segment("h", y, x, x + 7, False),
+                Segment("v", x + 7, y, y + 5, False),
+                Segment("h", y + 8, x + 10, x + 18, False),  # 枠でない線（どの文字からも遠い）
+            ]
+            want += [label, label, None]
+    t = time.perf_counter()
+    got = frames_of(segs, words, rects)
+    took = time.perf_counter() - t
+    assert got == want
+    assert took < 2.0, f"{took:.1f} 秒かかった"
+
+
 def _d(r, a, b):
     """端が a・b [mm] の斜めの線（どちらの端が先かは問わない）。"""
     want = {a, b}
