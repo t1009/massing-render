@@ -337,3 +337,116 @@ def test_遠くの地面は質感を消して揺れない(blender, noise_texture
     assert nofade > 0.008
     assert fade < 0.005
     assert fade * 3 < nofade
+
+
+# --- 名前つきパースの色の戻り ----------------------------------------------------------
+
+#: 色分けの番号を試す箱: (番号, x の範囲)。段の真ん中の色・白・暗い色を混ぜる
+ID_BOXES = [(1, (-9, -5)), (43, (-4, 0)), (130, (1, 5)), (215, (6, 10))]
+
+
+def _ids_scene(id_pass: dict):
+    from massing_render.geometry.mesh import box
+    from massing_render.render.ids import id_raw
+
+    objects = []
+    for i, (x0, x1) in ID_BOXES:
+        m = box(x0, -1, 0, x1, 1, 4)
+        objects.append(
+            {
+                "name": f"box{i}",
+                "part": f"box{i}",
+                "category": "building",
+                "role": "wall",
+                "material": "wall",
+                "bevel": 0.01,
+                "emission": None,
+                "emission_gradient": None,
+                "vertices": [list(v) for v in m.vertices],
+                "faces": [list(f) for f in m.faces],
+                "id": i,
+                "id_color": list(id_raw(i)),
+            }
+        )
+    wall = {
+        "color": [0.6, 0.6, 0.6],
+        "kind": "opaque",
+        "roughness": 0.8,
+        "metallic": 0.0,
+        "texture": None,
+        "texture_strength": 0.0,
+        "bump": 0.0,
+        "texture_files": None,
+    }
+    world = {
+        "mode": "day",
+        "hdri": None,
+        "strength": 1.0,
+        "zenith": [0.3, 0.4, 0.6],
+        "horizon": [0.7, 0.75, 0.8],
+        "ambient": {"color": [1, 1, 1], "strength": 0.5},
+    }
+    cam = _camera("ids", (0.5, -30, 2), (0, 1, 0), lens=50.0, size=(200, 120))
+    scene = _scene(world=world, cameras=[cam], objects=objects, materials={"wall": wall})
+    scene["ids"] = {
+        "levels": 6,
+        "parts": [o["part"] for o in objects],
+        "categories": ["building"] * len(objects),
+        "pass": id_pass,
+    }
+    return scene
+
+
+def _decode_boxes(path):
+    """(箱の真ん中の番号, 戻らない画素の割合, 段からずれた色の割合)。"""
+    from massing_render.render.ids import STEP
+    from massing_render.render.named import decode_ids, invalid_ratio
+
+    with Image.open(path) as img:
+        rgb = img.convert("RGB")
+    idx = decode_ids(rgb)
+    w, h = idx.size
+    # 箱の真ん中（高さ 2 m）は、カメラ（x=0.5、高さ 2 m、30 m 手前）から見て画面の高さの真ん中
+    got = {}
+    for i, (x0, x1) in ID_BOXES:
+        xm = (x0 + x1) / 2 - 0.5
+        u = w / 2 + xm / 29 * LENS / 36 * w
+        got[i] = idx.getpixel((round(u), h // 2))
+    raw = rgb.tobytes()
+    off = sum(1 for c in raw if c % STEP) / len(raw)
+    return got, invalid_ratio(idx), off
+
+
+def test_色分けの色が番号に戻る(blender, tmp_path):
+    from massing_render.render.ids import ID_PASS
+
+    r = _render(blender, _ids_scene(dict(ID_PASS)), tmp_path)
+    assert [p.name for p in r.ids_images] == ["ids_ids.png"]
+    got, bad, off = _decode_boxes(tmp_path / "ids_ids.png")
+    assert got == {i: i for i, _ in ID_BOXES}
+    # 縁も含めて、全部の画素の色がちょうど段に乗る（ずれを許す幅に頼っていない）
+    assert bad == 0
+    assert off == 0
+
+
+@pytest.mark.parametrize(
+    ("broken", "decodable"),
+    [
+        ({"view_transform": "AgX"}, False),  # 表示変換あり: 色が別の段に移る
+        ({"filter_width": 1.5, "samples": 16}, False),  # 縁のにじみ: 境に段のあいだの色
+        # ディザ: 1 ずれるだけで、ずれを許す幅（12）の内に収まる。それでも段からずれることは測れる
+        ({"dither": 1.0}, True),
+    ],
+)
+def test_色分けの設定が欠けると段からずれる(blender, tmp_path, broken, decodable):
+    # 直す前の状態（spec の落とし穴のどれかが欠けた設定）を、このテストが見分けられることを確かめる。
+    # 持ち主の PC（5.3.1）で測った戻らない画素: AgX 19%・にじみ 1.4%・ディザ 0%
+    from massing_render.render.ids import ID_PASS
+
+    _render(blender, _ids_scene({**ID_PASS, **broken}), tmp_path)
+    got, bad, off = _decode_boxes(tmp_path / "ids_ids.png")
+    assert off > 0
+    if decodable:
+        assert bad == 0
+    else:
+        assert got != {i: i for i, _ in ID_BOXES} or bad > 0.005
