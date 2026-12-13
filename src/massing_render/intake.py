@@ -39,6 +39,8 @@ PAGE_PX_PER_MM = 100 / 25.4
 PAGE_MAX_PIXELS = 2400
 
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
+#: 地図になれるファイル。同じ名前の JSON（出典）は資料にしない
+MAP_EXT = IMAGE_EXT | {".pdf"}
 TEXT_EXT = {".md", ".txt"}
 #: 資料にしないファイル（OS や Office の一時ファイル）
 SKIP_NAMES = {".ds_store", "thumbs.db", "desktop.ini"}
@@ -167,13 +169,13 @@ def _files(folder: Path) -> list[Path]:
     found = []
     for root, dirs, names in os.walk(folder):
         dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        # 地図になれるファイル（画像・PDF）の名前（拡張子なし）。同じ名前の JSON は地図の出典
+        maps = {Path(n).stem.casefold() for n in names if Path(n).suffix.lower() in MAP_EXT}
         for n in sorted(names):
             if n.startswith((".", "~$")) or n.lower() in SKIP_NAMES:
                 continue
             p = Path(root) / n
-            if p.suffix.lower() == ".json" and any(
-                p.with_suffix(e).is_file() for e in IMAGE_EXT | {ext.upper() for ext in IMAGE_EXT}
-            ):
+            if p.suffix.lower() == ".json" and p.stem.casefold() in maps:
                 continue
             found.append(p)
     return found

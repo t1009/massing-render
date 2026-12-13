@@ -109,6 +109,22 @@ def test_出典のない地図は根拠に書けないと注意する(docs, tmp_
     assert any("地図の写し.png" in m and "出典" in m for m in r.messages)
 
 
+def test_BUG015回帰_PDFの地図の出典のJSONを資料にしない(tmp_path, make_pdf):
+    _text_pdf(make_pdf, "MAP-12_地図.pdf", "地理院地図", folder="docs/map")
+    d = tmp_path / "docs"
+    (d / "map" / "MAP-12_地図.json").write_text(
+        json.dumps({"url": "https://maps.example/print", "retrieved": "2026-12-01T10:00+09:00"}),
+        encoding="utf-8",
+    )
+    (d / "集計.json").write_text("{}", encoding="utf-8")  # 地図の出典でない JSON は資料
+    out = tmp_path / "out"
+    intake(d, out, "office")
+    e, _ = _entries(out)
+    assert set(e) == {"map/MAP-12_地図.pdf", "集計.json"}
+    assert e["map/MAP-12_地図.pdf"]["kind"] == "map"
+    assert "https://maps.example/print" in e["map/MAP-12_地図.pdf"]["note"]
+
+
 def test_idはファイル名から取り_なければ種類から振り_重ならない(tmp_path, make_pdf):
     _text_pdf(make_pdf, "A-11.pdf", "配置図", folder="d")
     _text_pdf(make_pdf, "A-11_rev.pdf", "配置図", folder="d")
