@@ -29,6 +29,7 @@ from massing_render.check.findings import Level
 from massing_render.check.report import render_report
 from massing_render.check.run import CheckResult, evaluate
 from massing_render.config.load import ConfigError, LoadedConfig, load_config
+from massing_render.console import safe_output
 from massing_render.fileio import write_text_atomic
 from massing_render.render.ids import IdTable
 from massing_render.render.named import make_work_images
@@ -548,10 +549,7 @@ def _join_negative(argv: list[str]) -> list[str]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """コマンドを実行し、終わりの番号を返す。"""
-    # Windows でパイプやファイルに出すと cp932 になる。書けない文字があっても落ちないようにする
-    for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(errors="backslashreplace")
+    safe_output()
     args = _parser().parse_args(_join_negative(list(sys.argv[1:] if argv is None else argv)))
     logging.basicConfig(
         level=logging.INFO if args.verbose else logging.WARNING,

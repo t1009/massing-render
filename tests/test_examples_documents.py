@@ -7,6 +7,7 @@
       塔屋のパラペット天端（最高高さ）23.5 m → 187.5 mm
 """
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -42,9 +43,55 @@ def test_見本の図面はsite_yamlから作り直したものと同じ(tmp_pat
     made = sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*") if p.is_file())
     assert made, "make_documents.py が何も作らなかった"
     for rel in made:
-        assert (DOCS / rel).read_bytes() == (tmp_path / rel).read_bytes(), (
+        # バイト列は reportlab の版で変わるので、読み取った中身（文字・線・四角形）で比べる
+        assert _content(DOCS / rel) == _content(tmp_path / rel), (
             f"{rel} が古い。make_documents.py を動かし直す"
         )
+
+
+def _content(path: Path):
+    """資料の中身。PDF はページごとの文字と線の位置（0.01 pt に丸める）、ほかは文字。"""
+    if path.suffix.lower() != ".pdf":
+        return path.read_text(encoding="utf-8")
+    import pdfplumber
+
+    def r(v):
+        return round(float(v), 2)
+
+    with pdfplumber.open(path) as pdf:
+        return [
+            (
+                r(page.width),
+                r(page.height),
+                [(c["text"], r(c["x0"]), r(c["top"])) for c in page.chars],
+                sorted(
+                    (r(e["x0"]), r(e["top"]), r(e["x1"]), r(e["bottom"]), str(e.get("dash")))
+                    for e in page.edges
+                ),
+            )
+            for page in pdf.pages
+        ]
+
+
+@pytest.mark.parametrize("script", ["make_documents.py", "make_annotated.py"])
+def test_BUG006回帰_英語版のWindowsの文字コードでも見本のスクリプトが日本語を出せる(
+    script, tmp_path
+):
+    # GitHub Actions の Windows（英語版）は、パイプへの出力が cp1252 で、日本語の print で落ちた
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
+    p = subprocess.run(
+        [sys.executable, str(OFFICE / script), "--help"],
+        env=env,
+        capture_output=True,
+    )
+    assert p.returncode == 0, p.stderr.decode("utf-8", "replace")
+    if script == "make_documents.py":
+        p = subprocess.run(
+            [sys.executable, str(OFFICE / script), "--out", str(tmp_path)],
+            env=env,
+            capture_output=True,
+        )
+        assert p.returncode == 0, p.stderr.decode("utf-8", "replace")
 
 
 def test_配置図_敷地の辺を縮尺どおりメートルで読む(tmp_path):

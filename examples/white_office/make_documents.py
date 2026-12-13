@@ -25,6 +25,7 @@ from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.pdfgen import canvas
 
 from massing_render.config.load import load_config
+from massing_render.console import safe_output
 
 HERE = Path(__file__).resolve().parent
 MM = 72 / 25.4
@@ -335,6 +336,7 @@ MINUTES = """# 打合せ記録 2026-12-02（基本計画）
 
 
 def main() -> None:
+    safe_output()
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--out", type=Path, default=HERE / "documents")
     a = p.parse_args()

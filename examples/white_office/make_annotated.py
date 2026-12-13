@@ -26,6 +26,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from massing_render import fonts
+from massing_render.console import safe_output
 from massing_render.imaging import read_rgb
 from massing_render.render.named import decode_ids
 from massing_render.render.outputs import read_manifest
@@ -125,6 +126,7 @@ def returned(img: np.ndarray) -> np.ndarray:
 
 
 def main() -> None:
+    safe_output()
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("render", type=Path)
     p.add_argument("out", type=Path)
