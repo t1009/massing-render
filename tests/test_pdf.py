@@ -339,7 +339,7 @@ def test_文字と線が多い図面でも枠の文字を速く探す():
     import time
 
     from massing_render.pdf.doc import Segment, Word
-    from massing_render.pdf.read import frames_of
+    from massing_render.pdf.frames import frames_of
 
     words, rects, segs, want = [], [], [], []
     for i in range(50):
