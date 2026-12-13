@@ -213,6 +213,44 @@ def test_横倒しの図面は文字の向きで起こす(make_pdf, tmp_path):
     assert img[py - 2 : py + 3, px].min() > 200
 
 
+def _section_with_vertical_dims(c):
+    """立った断面図。横書きの文字は3つ、縦の寸法の文字（下から上へ読む。JIS の縦の寸法）は8つ。"""
+    c.line(50, 40, 250, 40)  # GL
+    c.drawString(30, 39, "GL")
+    c.drawString(120, 20, "A-31")
+    c.drawString(200, 10, "S=1/100")
+    for i in range(8):
+        y = 40 + i * 18
+        c.line(60, y, 60, y + 18)
+        c.saveState()
+        c.translate(58, y + 4)
+        c.rotate(90)
+        c.drawString(0, 0, "3,500")
+        c.restoreState()
+
+
+def test_BUG014回帰_縦の寸法の文字が多い立った図面は回さない(make_pdf, tmp_path):
+    """文字の数の多数決だと、縦の寸法（下から上へ読む）が多い立った図面を横倒しと見て回していた。
+
+    立った図面の文字は「右へ読む」と「上へ読む（縦の寸法）」の2つ。横倒しの図面ならこの2つが
+    そろって回る。2つの向きの組で決める。
+    """
+    r = read_pdf(make_pdf(_section_with_vertical_dims), out=tmp_path / "up")
+    assert r.turned == 0
+    assert not any("回して" in m for m in r.messages)
+
+    # 同じ図面を横倒しに描けば、時計回りに 90 度回して起こす
+    def sideways(c):
+        c.saveState()
+        c.translate(200, 0)
+        c.rotate(90)
+        _section_with_vertical_dims(c)
+        c.restoreState()
+
+    r = read_pdf(make_pdf(sideways, size=(200, 300), name="side.pdf"), out=tmp_path / "side")
+    assert r.turned == 90
+
+
 def test_向きを指定すればそのとおり回す(make_pdf, tmp_path):
     r = read_pdf(make_pdf(lambda c: c.line(50, 100, 120, 100)), rotate=90, out=tmp_path)
     # 時計回りに 90 度回すと、紙の横の線は縦の線になる。表示 300 x 200 → 200 x 300

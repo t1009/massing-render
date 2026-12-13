@@ -167,7 +167,13 @@ class Page:
         return vx * PT, self.size[1] - vt * PT
 
     def text_turn(self) -> int:
-        """文字が読める向きにするため、表示の向きから時計回りに回す角度（文字の多数決）。"""
+        """文字が読める向きにするため、表示の向きから時計回りに回す角度。
+
+        立った図面の文字は「右へ読む」（回す角度 0）と、縦の寸法の「上へ読む」（90）の2つで、
+        図面が横倒しならこの組がそろって回る（turn と turn + 90）。そこで、組の文字の数の合計が
+        いちばん多い turn を取り、合計が同じなら turn の向きの文字が多いほうを取る。
+        文字の数だけの多数決だと、縦の寸法が多い立った図面を横倒しと見て回してしまう（BUG-014）。
+        """
         votes: Counter[int] = Counter()
         for ch in self._p.chars:
             if not ch.get("text", "").strip():
@@ -177,7 +183,9 @@ class Page:
             vx, vy = a, -b
             angle = math.degrees(math.atan2(vy, vx))  # 読む向き。0 = 右、90 = 下
             votes[round(-angle / 90) % 4 * 90] += 1
-        return votes.most_common(1)[0][0] if votes else 0
+        if not votes:
+            return 0
+        return max((0, 90, 180, 270), key=lambda t: (votes[t] + votes[(t + 90) % 360], votes[t]))
 
     # --- 文字と線 ----------------------------------------------------------------------------
 
