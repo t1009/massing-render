@@ -10,3 +10,4 @@
 | [0004](0004-stage1-check-rules.md) | 段階1の判定の決め（shapely・建築面積・許容差・高さ・作業フォルダ） |
 | [0005](0005-names.md) | 名前の決まり |
 | [0006](0006-stage2a-scene.md) | 段階2a: 形・カメラ・光の計算と scene.json |
+| [0007](0007-stage2b-blender.md) | 段階2b: Blender での書き出し・素材と空・doctor |

@@ -4,7 +4,15 @@
 
 業務で感じた課題をもとに、自分で書いた仕様書（[docs/spec.md](docs/spec.md)）から一から個人で作ったもの。見本の物件はすべて架空。
 
-> 作成中。いまは段階2a（形・カメラ・光の計算と、Blender に渡す scene.json）まで。Blender での書き出しは段階2b。進め方と決まりは [AGENTS.md](AGENTS.md)。
+> 作成中。いまは段階2（check と、Blender での書き出し）まで。進め方と決まりは [AGENTS.md](AGENTS.md)。
+
+| 目の高さ（ロードサイドの店舗） | 鳥瞰（ロードサイドの店舗） |
+| --- | --- |
+| ![目の高さ](docs/images/roadside_store_eye_front.jpg) | ![鳥瞰](docs/images/roadside_store_aerial_se.jpg) |
+| **白模型（事務所、目の高さ）** | **白模型（事務所、鳥瞰）** |
+| ![白模型の目の高さ](docs/images/white_office_eye_corner.jpg) | ![白模型の鳥瞰](docs/images/white_office_aerial_sw.jpg) |
+
+どれも見本の条件ファイル（架空の物件）から `massing-render render` で書き出したもの（Blender 5.3.1、Cycles）。
 
 ## このリポジトリで見せること
 
@@ -17,6 +25,8 @@
 | 実務の落とし穴への手当て（YAML の `on` が真偽値になる、同じキーの上書き、Windows の大文字小文字、cp932） | [docs/adr/](docs/adr/) |
 | カメラ・太陽・外装・屋根を Blender の外で計算し、Blender には置くだけの JSON を渡す | [geometry/camera.py](src/massing_render/geometry/camera.py)、[geometry/sun.py](src/massing_render/geometry/sun.py)、[docs/scene-json.md](docs/scene-json.md) |
 | 立体が閉じていて外を向くことを、体積の手計算で確かめる | [tests/test_geometry_mesh.py](tests/test_geometry_mesh.py)、[tests/test_geometry_parts.py](tests/test_geometry_parts.py) |
+| Blender の落とし穴（空の画像の向き、遠くの地面の縞）を、書き出した画像を測るテストで確かめる。直す前の状態で外れることも同じテストで確かめる | [tests/test_blender.py](tests/test_blender.py)、[render/blender/build_scene.py](src/massing_render/render/blender/build_scene.py) |
+| 素材を初回だけ取ってきて取り置く。通信がなくても書き出せ、使った素材と作者をレポートに出す | [assets/polyhaven.py](src/massing_render/assets/polyhaven.py)、[assets/hdr.py](src/massing_render/assets/hdr.py) |
 | 設計の判断を短く記録する | [docs/adr/](docs/adr/) |
 
 ## 使い方
@@ -32,7 +42,7 @@ massing-render check examples/roadside_store/site.yaml
 ```
 
 ```text
-check: roadside_store → 要確認（NG 0・要確認 7・OK 13）
+check: roadside_store → 要確認（NG 0・要確認 7・OK 14）
   [要確認] 8 根拠: building.facades[2].z: 仮置き（値 (3.8, 5.2)、M-01: 看板の高さは仮）
   [要確認] 8 根拠: signs[pole_sign].height: 仮置き（値 9、M-01: ポール看板は 9 m 程度）
   ...
@@ -40,12 +50,19 @@ check: roadside_store → 要確認（NG 0・要確認 7・OK 13）
 ```
 
 ```sh
-massing-render render examples/white_office/site.yaml --scene-only
+massing-render doctor                                         # この PC で動かせるか
+massing-render render examples/roadside_store/site.yaml --preview   # 下見（横 640 画素・数秒）
+massing-render render examples/roadside_store/site.yaml             # 書き出し
 ```
 
 - `render` は check を通してから書き出す。NG があれば書き出さない（`--force` は人に頼まれたときだけ。レポートの先頭に残る）
-- 段階2a では `--scene-only` で、Blender に渡す `scene.json`（[形式](docs/scene-json.md)）までを書き出す
-- 終わりの番号: 0 = NG なし（render は書き出せた）、1 = NG あり、2 = 入力が壊れている・出力先が使えない
+- 書き出すもの: カメラごとの `<カメラの名前>.png`、`scene.blend`、Blender に渡した `scene.json`（[形式](docs/scene-json.md)）、`blender.log`、`report.md`
+- Blender は環境変数 `MASSING_RENDER_BLENDER` で指定する。なければ決まった場所（Windows は `Program Files\Blender Foundation`）の新しい版を使う。試した版は 5.3.1
+- 素材（Poly Haven、CC0）は初回に取ってきて、`MASSING_RENDER_ASSETS`（既定は作業フォルダの `.assets`）に取り置く。
+  `--offline` なら取りに行かず、取り置きにない素材は色だけ・空はグラデーションにする
+- `--scene-only` は Blender を動かさず、`scene.json` までを書く（素材も取りに行かない）
+- `doctor` は Python・部品・Blender・出力先・通信・素材の取り置きを確かめ、NG・注意・OK で出す
+- 終わりの番号: 0 = NG なし（render は書き出せた）、1 = NG あり、2 = 入力が壊れている・出力先が使えない・Blender が動かない
 - 出力は作業フォルダ（環境変数 `MASSING_RENDER_WORKDIR`、既定 `~/massing-render-work`）の `<物件の名前>/` に書く。
   `--out` でも指定できる。リポジトリの中と資料フォルダの中には書かない
 - レポート（Markdown）には、判定の表・計算した値・全部の値の「値・根拠・状態」の一覧を出す
@@ -93,13 +110,15 @@ spec の名前は例なので、次のように決めた。
 | 添景 | `entourage`（車を置く割合 `cars`・乱数の種 `seed`・人 `people`・木 `trees`・電柱 `utility_poles`・`pole_spacing`） |
 | 書き出しの設定 | `render`（`width`・`samples`） |
 | 資料一覧 | `documents`（資料一覧のファイルへのパス） |
-| 作業フォルダの環境変数 | `MASSING_RENDER_WORKDIR`（Blender の場所は段階2で `MASSING_RENDER_BLENDER`） |
+| 作業フォルダの環境変数 | `MASSING_RENDER_WORKDIR`。Blender の場所は `MASSING_RENDER_BLENDER`、素材の取り置きは `MASSING_RENDER_ASSETS` |
+| 素材集の質感の名前 | `asphalt`・`concrete`・`grass`・`plaster`（[ADR 0007](docs/adr/0007-stage2b-blender.md)）。板（wood）は縞になるので入れない |
+| 下見・通信しない指定 | `render --preview`・`render --offline` |
 
 ## テスト
 
 ```sh
 pytest                 # Blender なしのテスト（GitHub Actions でも回す）
-pytest -m blender      # Blender を使うテスト（段階2から。Blender が入った PC で回す）
+pytest -m blender      # Blender を使うテスト（Blender が入った PC で回す。1分ほど）
 ruff check . && ruff format --check .
 ```
 
@@ -111,7 +130,7 @@ ruff check . && ruff format --check .
 | --- | --- | --- |
 | 1 | 形と確認（条件ファイル、check、レポート、形の計算とテスト） | できた |
 | 2a | 書き出しの計算（外装・屋根・カメラ・太陽・添景・夜の光・白模型、scene.json、check の 13） | できた |
-| 2b | 書き出し（Blender のスクリプト・素材と空・doctor） | まだ |
+| 2b | 書き出し（Blender のスクリプト・素材と空・doctor） | できた |
 | 3 | 修正の往復（名前つきパース、compare、checkback、出力フォルダの片付け） | まだ |
 | 4 | 資料から値を取る（intake、pdf、overlay） | まだ |
 | 5 | 周りの街並み（aerial、align） | まだ |
@@ -119,4 +138,14 @@ ruff check . && ruff format --check .
 
 ## 素材の出典
 
-段階2で素材（Poly Haven、CC0）を使い始めたら、ここに出典と作者を書く。
+素材は [Poly Haven](https://polyhaven.com/) のもの（すべて CC0）。リポジトリには入れず、初回の render で取ってくる。
+
+| 使い道 | 素材 | 作者 |
+| --- | --- | --- |
+| 空 | [Qwantani (Pure Sky)](https://polyhaven.com/a/qwantani_puresky) | Greg Zaal、Jarod Guest |
+| 草地（地面） | [Aerial Grass Rock](https://polyhaven.com/a/aerial_grass_rock) | Rob Tuytel |
+| アスファルト（道路・駐車場） | [Asphalt 02](https://polyhaven.com/a/asphalt_02) | Rob Tuytel |
+| コンクリート（歩道） | [Concrete Floor 02](https://polyhaven.com/a/concrete_floor_02) | Rob Tuytel |
+| 左官の壁 | [Plaster Grey 04](https://polyhaven.com/a/plaster_grey_04) | Rob Tuytel |
+
+README の絵も、これらの素材を使って書き出した。

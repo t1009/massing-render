@@ -1,6 +1,6 @@
 # scene.json の形式（版 1）
 
-Python（`scene/build.py`）が作り、Blender のスクリプト（段階2b）が読む。Blender 側は**置くだけ**で、
+Python（`scene/build.py`、素材は `scene/assets.py`）が作り、Blender のスクリプト（`render/blender/build_scene.py`）が読む。Blender 側は**置くだけ**で、
 計算を足さない（[ADR 0003](adr/0003-geometry-blender-split.md)）。座標はメートル、角度はラジアン（`_deg` で終わる項目は度）。
 色は**線形**の RGB（0〜1）。小数は6桁に丸める。
 
@@ -17,7 +17,8 @@ Python（`scene/build.py`）が作り、Blender のスクリプト（段階2b）
   "objects": [{...}],
   "lights": [{...}],
   "cameras": [{...}],
-  "notes": ["書き出しの注意（レポートにも出す）"]
+  "notes": ["書き出しの注意（レポートにも出す）"],
+  "assets": [{"asset_id", "name", "authors", "license", "url"}]  // 使った素材（render のときだけ）
 }
 ```
 
@@ -32,16 +33,18 @@ Python（`scene/build.py`）が作り、Blender のスクリプト（段階2b）
 | `material` | `materials` の名前 |
 | `vertices` / `faces` | 頂点 `[x, y, z]` と面（頂点の番号の並び、外から見て反時計回り）。地面のほかは閉じた立体 |
 | `bevel` | 面取りの幅 [m]。0 なら付けない |
-| `emission` | `{"strength", "color"}` か null。看板・街灯 |
+| `emission` | `{"strength", "color"}` か null。看板（色は材料の色）・街灯 |
 | `emission_gradient` | `{"z0", "z1", "bottom", "top", "color"}` か null。夜のガラス。高さ z0 で bottom、z1 で top の強さ |
 
 ## materials
 
-`{"color": [r, g, b], "kind": "opaque" | "glass", "roughness", "metallic", "texture": 名前 | null, "texture_strength", "bump"}`
+`{"color": [r, g, b], "kind": "opaque" | "glass", "roughness", "metallic", "texture": 名前 | null, "texture_strength", "bump", "texture_files": {...} | null}`
 
-- `texture` は素材集の質感の名前（asphalt・concrete・grass・plaster・wood など）。段階2b で Poly Haven（CC0）の素材に結びつける
-- 素材は「材料の色を保ち、素材の明暗だけ使う」。`texture_strength` がその強さ
-- 形に UV を持たせないので、凹凸は素材の高さの地図から作る（法線の地図は使わない）
+- `texture` は素材集の質感の名前（asphalt・concrete・grass・plaster）。`assets/catalog.py` で Poly Haven（CC0）の素材に結びつける
+- `texture_files` は render のときに足す `{"color": 色の地図, "height": 高さの地図 | null, "size_m": 1枚の実物の大きさ}`。取れなかった素材は null（色だけ）
+- 素材は「材料の色を保ち、素材の明暗だけ使う」。色 = 材料の色 × (1 + `texture_strength`·(輝度/平均 − 1))
+- 形に UV を持たせないので、物の座標を `size_m` で割って箱で貼る。凹凸は素材の高さの地図から作る（法線の地図は使わない）
+- 質感と凹凸は、カメラからの距離 `ground.fade_start`〜`fade_end` でなめらかに消す
 
 ## lights
 
@@ -54,8 +57,13 @@ Python（`scene/build.py`）が作り、Blender のスクリプト（段階2b）
 
 ## world
 
-- 昼: `{"mode": "day", "hdri": "sky" | null, "strength", "sky_lights_scene": false, "sun_disc": false}`
-  空の画像は、カメラに写る空と映り込みだけに使い、照らさない（影の向きを資料の日時に合わせるため）
+- 昼: `{"mode": "day", "hdri": "sky" | null, "strength", "sky_lights_scene": false, "sun_disc": false, "zenith", "horizon", "ambient": {"color", "strength"}}`
+  - 空の画像は、カメラに写る空と映り込みだけに使い、照らさない（影の向きを資料の日時に合わせるため）。
+    照らすのは太陽のライトと、影を真っ黒にしない一様な弱い光 `ambient`
+  - render のときに `hdri_file`（null なら `zenith`〜`horizon` のグラデーション）、`hdri_rotation_z`（z 軸まわりに回す角度。
+    空の画像の太陽を計算した太陽の方位にそろえる）、`hdri_strength`（写る空の中央値を 1 にする強さ）、
+    `hdri_clamp`（これより明るい所を切って、空の画像の太陽の円盤を消す）を足す
+  - 白模型は `hdri` が null で、色を抑えたグラデーション
 - 夜: `{"mode": "night", "zenith": [r, g, b], "horizon": [r, g, b], "strength"}`（日没後の青い時間）
 
 ## cameras
