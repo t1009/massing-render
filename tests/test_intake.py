@@ -311,3 +311,26 @@ def test_コマンド_名前がフォルダ名から決まらなければ指定�
     docs.rename(jp)
     assert main(["intake", str(jp), "--out", str(tmp_path / "o")]) == 2
     assert "--name" in capsys.readouterr().err
+
+
+def test_BUG016回帰_数字だけの名前でもひな形の名前は文字のまま(docs, tmp_path, monkeypatch):
+    """資料フォルダの名前が「2026」なら、ひな形の name: 2026 は YAML で数になり、check で止まっていた。"""
+    from massing_render.cli import main
+    from massing_render.workdir import ENV_WORKDIR
+
+    monkeypatch.setenv(ENV_WORKDIR, str(tmp_path / "work"))
+    year = tmp_path / "2026"
+    docs.rename(year)
+    assert main(["intake", str(year)]) == 0
+    data = yaml.safe_load((tmp_path / "work" / "2026" / "site.yaml").read_text(encoding="utf-8"))
+    assert data["name"] == "2026"
+
+
+@pytest.mark.parametrize("name", ["_office", "-office"])
+def test_BUG016回帰_コマンドの名前の決まりは条件ファイルと同じ(docs, tmp_path, capsys, name):
+    """条件ファイルの name は英数字で始まる。intake がそれより緩いと、作ったひな形を check で止める。"""
+    from massing_render.cli import main
+
+    assert main(["intake", str(docs), f"--name={name}", "--out", str(tmp_path / "o")]) == 2
+    assert "--name" in capsys.readouterr().err
+    assert not (tmp_path / "o").exists()

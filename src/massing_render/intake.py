@@ -347,7 +347,7 @@ def _template(name: str, entries: list[DocumentEntry]) -> str:
 # 根拠（source）には資料一覧の id と、資料のどこかを書く（例 "A-11: 敷地求積表"）。下の根拠は、題から選んだ候補。
 # 値が null のままだと check が足りない所を出す。
 
-name: {name}
+name: {q(name)}
 description: ""
 documents: {INDEX}
 

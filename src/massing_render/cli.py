@@ -412,13 +412,15 @@ def _numbers(text: str, count: int, what: str) -> tuple[float, ...]:
 
 def cmd_intake(args: argparse.Namespace) -> int:
     """intake: 資料一覧を作る。作れなければ 2。"""
+    from massing_render.config.model import NAME_PATTERN
     from massing_render.intake import IntakeError, intake
     from massing_render.workdir import workdir_root
 
     name = args.name or args.folder.resolve().name
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+    # 条件ファイルの name と同じ決まり。緩いと、作ったひな形を check が止める
+    if not re.fullmatch(NAME_PATTERN, name):
         print(
-            f"物件の名前は半角英数字と _ - で書きます（資料フォルダの名前 {name} は使えません）。"
+            f"物件の名前は半角英数字で始め、半角英数字と _ - で書きます（{name} は使えません）。"
             "--name で指定してください",
             file=sys.stderr,
         )
