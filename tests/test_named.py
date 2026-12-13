@@ -1,5 +1,6 @@
 """色分けの絵から、建物の範囲と名前つきパースを作るテスト（Blender なし。色分けの絵は手で作る）。"""
 
+import numpy as np
 from PIL import Image
 
 from massing_render.render.ids import IdTable, id_rgb
@@ -38,41 +39,41 @@ def _ids(noise=0):
 
 
 def test_色分けの絵を番号に戻す():
-    idx = decode_ids(_ids())
-    assert idx.getpixel((60, 70)) == 1
-    assert idx.getpixel((60, 35)) == 2
-    assert idx.getpixel((160, 70)) == 3
-    assert idx.getpixel((10, 110)) == 4
-    assert idx.getpixel((5, 5)) == 0
+    idx = decode_ids(np.asarray(_ids()))
+    assert idx[70, 60] == 1
+    assert idx[35, 60] == 2
+    assert idx[70, 160] == 3
+    assert idx[110, 10] == 4
+    assert idx[5, 5] == 0
     assert invalid_ratio(idx) == 0
 
 
 def test_少しずれた色も戻す():
     # JPEG や丸めで数段ずれても戻る
-    idx = decode_ids(_ids(noise=6))
-    assert idx.getpixel((60, 70)) == 1
+    idx = decode_ids(np.asarray(_ids(noise=6)))
+    assert idx[70, 60] == 1
     assert invalid_ratio(idx) == 0
 
 
 def test_にじんだ色は戻さない():
     img = _ids()
     img.paste((0, 0, 25), (0, 0, W, 10))  # 段のあいだ
-    idx = decode_ids(img)
-    assert idx.getpixel((5, 5)) == 255
+    idx = decode_ids(np.asarray(img))
+    assert idx[5, 5] == 255
     assert invalid_ratio(idx) == W * 10 / (W * H)
 
 
 def test_建物の範囲():
-    m = mask_image(decode_ids(_ids()), TABLE)
-    assert m.getpixel((60, 70)) == 255  # 建物
-    assert m.getpixel((60, 35)) == 255  # 看板も建物の範囲
-    assert m.getpixel((160, 70)) == 0  # 周りの建物は入れない
-    assert m.getpixel((10, 110)) == 0  # 敷地
-    assert m.getpixel((5, 5)) == 0
+    m = mask_image(decode_ids(np.asarray(_ids())), TABLE)
+    assert m[70, 60] == 255  # 建物
+    assert m[35, 60] == 255  # 看板も建物の範囲
+    assert m[70, 160] == 0  # 周りの建物は入れない
+    assert m[110, 10] == 0  # 敷地
+    assert m[5, 5] == 0
 
 
 def test_名前を書く場所は部品の内側の真ん中あたり():
-    labels = {lb.part: lb for lb in label_points(decode_ids(_ids()), TABLE)}
+    labels = {lb.part: lb for lb in label_points(decode_ids(np.asarray(_ids())), TABLE)}
     # 名前を書くのは建物・外装・屋根・看板・周りの建物だけ（敷地は書かない）
     assert set(labels) == {"body", "sign0", "east_shop"}
     e = labels["east_shop"]
@@ -90,26 +91,23 @@ def test_小さすぎる部品には名前を書かない():
         categories={**TABLE.categories, "tiny": "building"},
     )
     img.paste(id_rgb(5), (100, 80, 102, 82))  # 2x2 の部品
-    labels = {lb.part for lb in label_points(decode_ids(img), t)}
+    labels = {lb.part for lb in label_points(decode_ids(np.asarray(img)), t)}
     assert "tiny" not in labels
 
 
 def test_名前つきパースは縁取りと名前を書く():
     main = Image.new("RGB", (W, H), (128, 128, 128))
-    out = named_image(main, decode_ids(_ids()), TABLE)
-    assert out.size == (W, H)
+    out = named_image(np.asarray(main), decode_ids(np.asarray(_ids())), TABLE)
+    assert out.shape == (H, W, 3)
     # body の左の縁に縁取り
-    assert out.getpixel((20, 70)) == OUTLINE_COLOR
+    assert tuple(out[70, 20]) == OUTLINE_COLOR
     # 敷地と背景の境（名前を書かない部品どうし）には縁取りを付けない
-    assert out.getpixel((5, 100)) == (128, 128, 128)
+    assert tuple(out[100, 5]) == (128, 128, 128)
     # 元の絵は書き換えない
     assert main.getpixel((20, 70)) == (128, 128, 128)
     # 名前の所は元の灰色から変わっている（白い札）
     changed = sum(
-        1
-        for x in range(140, 190)
-        for y in range(40, 100)
-        if out.getpixel((x, y)) != (128, 128, 128)
+        1 for x in range(140, 190) for y in range(40, 100) if tuple(out[y, x]) != (128, 128, 128)
     )
     assert changed > 100
 
@@ -150,8 +148,8 @@ def test_ルーバーのような縞の部品は外側だけ縁取る():
         img.paste(id_rgb(3), (x, 40, x + 2, 100))
         img.paste(id_rgb(1), (x + 2, 40, x + 4, 100))
     main = Image.new("RGB", (W, H), (128, 128, 128))
-    out = named_image(main, decode_ids(img), TABLE)
-    inside = [out.getpixel((x, 70)) for x in range(146, 184)]
+    out = named_image(np.asarray(main), decode_ids(np.asarray(img)), TABLE)
+    inside = [tuple(out[70, x]) for x in range(146, 184)]
     # 内側（名前の札のあたりを除く）に縁取りの色がほとんど出ない
     assert sum(1 for c in inside if c == OUTLINE_COLOR) <= 4
-    assert out.getpixel((140, 50)) == OUTLINE_COLOR  # 外側は縁取る
+    assert tuple(out[50, 140]) == OUTLINE_COLOR  # 外側は縁取る

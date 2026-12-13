@@ -15,6 +15,7 @@ import math
 import random
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from massing_render.assets.hdr import angle_to_u, write_hdr
@@ -399,21 +400,20 @@ def _ids_scene(id_pass: dict):
 
 def _decode_boxes(path):
     """(箱の真ん中の番号, 戻らない画素の割合, 段からずれた色の割合)。"""
+    from massing_render.imaging import read_rgb
     from massing_render.render.ids import STEP
     from massing_render.render.named import decode_ids, invalid_ratio
 
-    with Image.open(path) as img:
-        rgb = img.convert("RGB")
+    rgb = read_rgb(path)
     idx = decode_ids(rgb)
-    w, h = idx.size
+    h, w = idx.shape
     # 箱の真ん中（高さ 2 m）は、カメラ（x=0.5、高さ 2 m、30 m 手前）から見て画面の高さの真ん中
     got = {}
     for i, (x0, x1) in ID_BOXES:
         xm = (x0 + x1) / 2 - 0.5
         u = w / 2 + xm / 29 * LENS / 36 * w
-        got[i] = idx.getpixel((round(u), h // 2))
-    raw = rgb.tobytes()
-    off = sum(1 for c in raw if c % STEP) / len(raw)
+        got[i] = int(idx[h // 2, round(u)])
+    off = float(np.mean(rgb % STEP != 0))
     return got, invalid_ratio(idx), off
 
 
