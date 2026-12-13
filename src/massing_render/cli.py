@@ -4,6 +4,7 @@
     massing-render render 条件ファイル.yaml [--preview] [--offline] [--scene-only] [--force] [--out 出力先] [-v]
     massing-render doctor
     massing-render compare 前の版 今の版 [--out 出力先]
+    massing-render checkback 書き出しフォルダ 書き込みの画像 [--camera カメラ] [--out 出力先]
 
 終わりの番号: 0 = NG なし、1 = NG あり、2 = 入力が壊れている・出力先が使えない。
 """
@@ -113,6 +114,19 @@ def _parser() -> argparse.ArgumentParser:
         help="出力先。書かなければ、今の版の書き出しフォルダの中の compare/",
     )
     cp.set_defaults(func=cmd_compare)
+
+    cb = sub.add_parser(
+        "checkback", help="指摘を書き込んで返された画像から、書き込みと下の部品を表にする"
+    )
+    cb.add_argument("render", type=Path, help="書き出しフォルダ")
+    cb.add_argument("image", type=Path, help="書き込みの画像（PNG・JPEG）")
+    cb.add_argument("--camera", help="どのカメラの絵か。書かなければ自動で決める")
+    cb.add_argument(
+        "--out",
+        type=Path,
+        help="出力先。書かなければ、書き出しフォルダの中の checkback_<画像の名前>/",
+    )
+    cb.set_defaults(func=cmd_checkback)
     return p
 
 
@@ -382,6 +396,24 @@ def cmd_compare(args: argparse.Namespace) -> int:
     for n in result.notes:
         print(f"  [注意] {n}")
     return EXIT_OK
+
+
+def cmd_checkback(args: argparse.Namespace) -> int:
+    """checkback: 書き込みと下の部品を表にする。書き込みがなければ 1、読めなければ 2。"""
+    from massing_render.checkback import TABLE, CheckbackError, checkback
+
+    try:
+        result = checkback(args.render, args.image, camera=args.camera, out=args.out)
+    except (CheckbackError, OSError) as e:
+        print(e, file=sys.stderr)
+        return EXIT_INPUT
+    print(f"カメラ {result.camera}（{result.method}で合わせた）、書き込み {len(result.notes)} か所")
+    for n in result.notes:
+        print(f"  [{n.no}] {n.parts_text()}  {n.position}")
+    print(f"表: {result.out / TABLE}")
+    for m in result.messages:
+        print(f"  [注意] {m}")
+    return EXIT_OK if result.notes else EXIT_NG
 
 
 def main(argv: Sequence[str] | None = None) -> int:
