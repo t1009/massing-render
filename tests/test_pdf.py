@@ -129,6 +129,30 @@ def test_BUG004回帰_回ったページで範囲を指定した拡大画像が�
     assert img[py - 2 : py + 3, px].min() > 200
 
 
+@pytest.mark.parametrize("rotation", [0, 90])
+def test_BUG008回帰_表示範囲のあるページは表示範囲を紙にする(make_pdf, tmp_path, rotation):
+    # CropBox（表示範囲）のあるページで、座標は MediaBox、絵は CropBox で、拡大画像と線の位置がずれた。
+    # PDF の画面で見える範囲（CropBox）を紙とし、座標もその左下から測る
+    MM = 72 / 25.4
+
+    def draw(c):
+        if rotation == 0:
+            c.setCropBox((20 * MM, 10 * MM, 280 * MM, 190 * MM))
+            c.line(50, 100, 150, 100)
+        else:  # 紙（MediaBox）は縦 200 x 300。表示で y=100 の横の線、x 50〜150
+            c.setCropBox((10 * MM, 20 * MM, 190 * MM, 280 * MM))
+            c.line(100, 50, 100, 150)
+
+    r = read_pdf(make_pdf(draw, size=(300, 200), rotation=rotation), out=tmp_path)
+    assert r.size == (pytest.approx(260, abs=0.1), pytest.approx(180, abs=0.1))
+    h = _h(r, 90)  # 表示範囲の下の辺（y=10）から測ると 100 - 10
+    assert (h.start, h.end) == (pytest.approx(30, abs=0.05), pytest.approx(130, abs=0.05))
+    img = read_rgb(r.zoom)
+    for x in (40, 80, 120):
+        px, py = r.to_pixel(x, 90)
+        assert img[py - 2 : py + 3, px].min() < 100, f"x={x} mm の線が拡大画像にない"
+
+
 def test_横倒しの図面は文字の向きで起こす(make_pdf, tmp_path):
     # /Rotate なしで、図面を横倒しに描いたページ（スキャンや貼り込みで起きる）。文字が下から上へ読める
     def draw(c):

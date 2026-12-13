@@ -119,6 +119,16 @@ class Page:
             )
         self._p = self._plumber.pages[number - 1]
         self.rotation = int(self._p.rotation or 0) % 360
+        # 紙は PDF の画面で見える範囲（CropBox。MediaBox からはみ出した分は除く）。
+        # pypdfium2 はこの範囲を描くので、pdfplumber のページもこの範囲で切ってそろえる（BUG-008）
+        mx0, mt0, mx1, mb0 = self._p.bbox
+        cx0, ct0, cx1, cb0 = self._p.cropbox
+        crop = (max(mx0, cx0), max(mt0, ct0), min(mx1, cx1), min(mb0, cb0))
+        if crop[2] - crop[0] <= 0 or crop[3] - crop[1] <= 0:
+            self.close()
+            raise PdfError(f"{self.path.name} の {number} ページは表示範囲（CropBox）が空です")
+        if crop != (mx0, mt0, mx1, mb0):
+            self._p = self._p.crop(crop)
         # pdfplumber の座標と bbox は、もう /Rotate を当てた表示の向き。
         # pypdfium2 で描くときは回していない紙（_raw）に戻す
         x0, top0, x1, bottom0 = self._p.bbox
