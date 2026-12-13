@@ -139,7 +139,7 @@ def _parser() -> argparse.ArgumentParser:
         help="時計回りに回す角度。書かなければ文字の向きから決める",
     )
     pd.add_argument(
-        "--out", type=Path, help="出力先。書かなければ作業フォルダの pdf/<名前>_p<ページ>/"
+        "--out", type=Path, help="出力先。書かなければ作業フォルダの pdf/<名前>_<8桁>_p<ページ>/"
     )
     pd.set_defaults(func=cmd_pdf)
 

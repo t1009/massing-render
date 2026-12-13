@@ -70,9 +70,8 @@ def test_資料から書き出しまでを人の作業の順に通す(tmp_path, 
     # 5. pdf: 根拠に書いた南立面図（A-21）から高さを読み、条件ファイルの値（19.5 m）と比べる
     capsys.readouterr()
     assert main(["pdf", str(docs / "drawings" / "A-21.pdf"), "--box", "60,50,300,200"]) == 0
-    data = json.loads(
-        (tmp_path / "work" / "pdf" / "A-21_p1" / "pdf.json").read_text(encoding="utf-8")
-    )
+    (out,) = (tmp_path / "work" / "pdf").glob("A-21_*_p1")
+    data = json.loads((out / "pdf.json").read_text(encoding="utf-8"))
     rows = {round(ln["pos"], 2): ln for ln in data["lines"] if ln["orient"] == "h"}
     gl, rfl = rows[70.0], rows[167.5]
     assert (rfl["pos"] - gl["pos"]) * data["scale"] / 1000 == pytest.approx(19.5)

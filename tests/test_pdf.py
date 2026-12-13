@@ -4,6 +4,7 @@
 """
 
 import json
+import re
 
 import numpy as np
 import pytest
@@ -452,11 +453,26 @@ def test_既定の出力先は作業フォルダで_資料のフォルダには�
 
     monkeypatch.setenv(ENV_WORKDIR, str(tmp_path / "work"))
     path = make_pdf(lambda c: c.line(10, 20, 50, 20), name="A-21.pdf")
-    assert default_out(path, 1) == tmp_path / "work" / "pdf" / "A-21_p1"
+    out = default_out(path, 1)
+    assert out.parent == tmp_path / "work" / "pdf"
+    assert re.fullmatch(r"A-21_[0-9a-f]{8}_p1", out.name)
     r = read_pdf(path)
-    assert r.zoom.parent == tmp_path / "work" / "pdf" / "A-21_p1"
+    assert r.zoom.parent == out
     with pytest.raises(PdfReadError, match="資料"):
         read_pdf(path, out=path.parent / "out")
+
+
+def test_既定の出力先は物件をまたいで重ならない(make_pdf, tmp_path, monkeypatch):
+    """別の物件の同じ名前の図面（どちらも A-21.pdf の1ページ）を、同じ所に書かない。"""
+    from massing_render.workdir import ENV_WORKDIR
+
+    monkeypatch.setenv(ENV_WORKDIR, str(tmp_path / "work"))
+    a = make_pdf(lambda c: c.line(10, 20, 50, 20), name="A-21.pdf", folder="office/docs")
+    b = make_pdf(lambda c: c.line(10, 20, 50, 20), name="A-21.pdf", folder="shop/docs")
+    assert default_out(a, 1) != default_out(b, 1)
+    # 同じ図面なら、パスの書き方が違っても同じ所（読み直しで上書き）
+    assert default_out(a, 1) == default_out(a.parent / ".." / "docs" / "A-21.pdf", 1)
+    assert default_out(a, 1) != default_out(a, 2)
 
 
 def test_BUG013回帰_資料フォルダの下のフォルダのPDFでも資料フォルダに書かない(

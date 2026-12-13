@@ -16,9 +16,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
+import os
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
@@ -167,8 +169,15 @@ class PdfResult:
 
 
 def default_out(path: Path, page: int) -> Path:
-    """既定の出力先（作業フォルダの pdf/<ファイル名>_p<ページ>/）。"""
-    return workdir_root() / "pdf" / f"{Path(path).stem}_p{page}"
+    """既定の出力先（作業フォルダの ``pdf/<ファイル名>_<8桁>_p<ページ>/``）。
+
+    8桁は PDF の絶対パスの SHA-1 の頭。別の物件の同じ名前の図面（どちらも A-21.pdf）を同じ所に書かず、
+    同じ図面なら読み直すたびに同じ所に書く（ADR 0010 の 30）。
+    """
+    path = Path(path)
+    key = os.path.normcase(os.path.abspath(path.expanduser().resolve()))
+    digest = hashlib.sha1(key.encode("utf-8"), usedforsecurity=False).hexdigest()[:8]
+    return workdir_root() / "pdf" / f"{path.stem}_{digest}_p{page}"
 
 
 # --- 線をまとめる ----------------------------------------------------------------------------
