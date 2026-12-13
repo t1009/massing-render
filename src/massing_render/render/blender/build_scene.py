@@ -444,15 +444,15 @@ def build(data: dict):
         if o.get("emission") or o.get("emission_gradient"):
             mat = emissive_copy(mat, o["name"], o.get("emission"), o.get("emission_gradient"))
         objects.append(make_object(o, mat))
-    for lt in data["lights"]:
-        make_light(lt)
+    lights = [make_light(lt) for lt in data["lights"]]
     make_world(scene, data["world"])
     cameras = [(c, make_camera(c)) for c in data["cameras"]]
     log(f"置きました: 部品 {len(objects)}・光 {len(data['lights'])}・カメラ {len(cameras)}")
-    return scene, cameras, objects, device
+    return scene, cameras, objects, lights, device
 
 
-def render_all(scene, cameras, objects, out: Path) -> list[dict]:
+def render_all(scene, cameras, objects, out: Path, suffix: str = "") -> list[dict]:
+    """カメラごとに書き出す。suffix はファイル名の接尾辞（色分けは _ids）。"""
     images = []
     for spec, cam in cameras:
         hidden = set(spec.get("hidden_categories", []))
@@ -460,7 +460,7 @@ def render_all(scene, cameras, objects, out: Path) -> list[dict]:
             ob.hide_render = ob["category"] in hidden
         scene.camera = cam
         scene.render.resolution_x, scene.render.resolution_y = spec["resolution"]
-        file = f"{spec['name']}.png"
+        file = f"{spec['name']}{suffix}.png"
         scene.render.filepath = str(out / file)
         start = time.perf_counter()
         bpy.ops.render.render(write_still=True)
@@ -471,6 +471,63 @@ def render_all(scene, cameras, objects, out: Path) -> list[dict]:
     if cameras:
         scene.camera = cameras[0][1]
     return images
+
+
+def _id_material(i: int, color):
+    mat = bpy.data.materials.new(f"mr_id_{i:03d}")
+    _use_nodes(mat)
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    em = nt.nodes.new("ShaderNodeEmission")
+    _input(em, "Color").default_value = [*color, 1.0]
+    _input(em, "Strength").default_value = 1.0
+    nt.links.new(_output(em, "Emission"), _input(out, "Surface"))
+    return mat
+
+
+def setup_ids(scene, data: dict, objects, lights) -> None:
+    """部品ごとの色分けの書き出しに切り替える（元データを保存した後に呼ぶ）。
+
+    色は線形のまま、表示変換なし（Raw）・縁のにじみなし（画素の真ん中の 1 サンプル、幅の小さい箱のフィルタ）・
+    ディザなしで書き出す。どれかが欠けると色が戻らず名前が出ない（spec の落とし穴）。
+    """
+    p = data["ids"]["pass"]
+    mats: dict[int, object] = {}
+    for ob, o in zip(objects, data["objects"], strict=True):
+        i = o["id"]
+        if i not in mats:
+            mats[i] = _id_material(i, o["id_color"])
+        ob.data.materials.clear()
+        ob.data.materials.append(mats[i])
+    for lt in lights:
+        lt.hide_render = True
+    world = bpy.data.worlds.new("ids")
+    _use_nodes(world)
+    nt = world.node_tree
+    nt.nodes.clear()
+    bg = nt.nodes.new("ShaderNodeBackground")
+    _input(bg, "Color").default_value = (0.0, 0.0, 0.0, 1.0)
+    nt.links.new(
+        _output(bg, "Background"), _input(nt.nodes.new("ShaderNodeOutputWorld"), "Surface")
+    )
+    scene.world = world
+
+    view = scene.view_settings
+    if _set_first(view, "view_transform", p["view_transform"]) is None:
+        raise RuntimeError(f"表示変換 {p['view_transform']} がありません。色分けの色が戻りません")
+    _set_first(view, "look", "None")
+    view.exposure = 0.0
+    view.gamma = 1.0
+    scene.render.dither_intensity = p["dither"]
+    c = scene.cycles
+    c.samples = int(p["samples"])
+    c.use_denoising = False
+    c.use_adaptive_sampling = False
+    c.max_bounces = 0
+    _set_first(c, "pixel_filter_type", "BOX")
+    c.filter_width = p["filter_width"]
+    log(f"色分け: 表示変換 {view.view_transform}・フィルタ {c.filter_width}・ディザ {p['dither']}")
 
 
 def main(argv: list[str]) -> None:
@@ -485,13 +542,20 @@ def main(argv: list[str]) -> None:
             f"scene.json の形式が違います: {data.get('schema')} 版 {data.get('version')}"
         )
     log(f"Blender {bpy.app.version_string}・{scene_path}")
-    scene, cameras, objects, device = build(data)
+    scene, cameras, objects, lights, device = build(data)
     out.mkdir(parents=True, exist_ok=True)
     images = render_all(scene, cameras, objects, out)
     blend = out / "scene.blend"
+    # 上書きのときに scene.blend1 の控えを作らない（片付けの対象外のファイルを増やさない）
+    bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=str(blend), compress=True)
+    ids = []
+    if data.get("ids"):
+        setup_ids(scene, data, objects, lights)
+        ids = render_all(scene, cameras, objects, out, suffix="_ids")
     result = {
         "images": images,
+        "ids": ids,
         "blend": blend.name,
         "device": device,
         "blender_version": bpy.app.version_string,

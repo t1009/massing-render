@@ -25,6 +25,16 @@ from massing_render.check.report import render_report
 from massing_render.check.run import CheckResult, evaluate
 from massing_render.config.load import ConfigError, LoadedConfig, load_config
 from massing_render.fileio import write_text_atomic
+from massing_render.render.ids import IdTable
+from massing_render.render.named import make_work_images
+from massing_render.render.outputs import (
+    MANIFEST,
+    Manifest,
+    SetAside,
+    read_manifest,
+    remove_stale,
+    write_manifest,
+)
 from massing_render.render.runner import ENV_BLENDER, BlenderError, find_blender, run_blender
 from massing_render.scene.assets import attach_assets, wanted_assets
 from massing_render.scene.build import build_scene, write_scene
@@ -228,9 +238,15 @@ def cmd_render(args: argparse.Namespace) -> int:
         print(f"レポート: {report}")
         return EXIT_OK
 
+    cameras = [c["name"] for c in scene["cameras"]]
+    table = IdTable.from_scene(scene["ids"])
+    prev = read_manifest(run.out)
+    aside = SetAside.prepare(run.out, prev, cameras, table.parts)
+    notes += aside.notes
     try:
         output = _blender_render(scene_path, run.out)
     except BlenderError as e:
+        notes += aside.restore()
         first = str(e).splitlines()[0]
         log_path = run.out / "blender.log"
         if log_path.is_file():
@@ -242,8 +258,26 @@ def cmd_render(args: argparse.Namespace) -> int:
         print(e, file=sys.stderr)
         print(f"レポート: {report}")
         return EXIT_INPUT
+    except BaseException:
+        aside.restore()
+        raise
+
+    # ここからは書き出せた後。名前つきに失敗しても本番の絵とレポートは残す
+    work_files, named = _work_images(run.out, cameras, table, notes)
+    removed = remove_stale(run.out, prev, cameras)
+    if removed:
+        notes.append(
+            f"前にあって今回ないカメラの絵を消しました: {', '.join(p.name for p in removed)}"
+        )
+    aside.discard()
+    note = write_manifest(run.out, Manifest(cameras, table.parts, named))
+    if note:
+        notes.append(note)
+    else:
+        written.append(run.out / MANIFEST)
 
     written += output.images
+    written += work_files
     written += [p for p in (output.blend, output.log) if p is not None]
     info = [
         ("Blender", output.blender_version),
@@ -260,6 +294,28 @@ def cmd_render(args: argparse.Namespace) -> int:
         print(f"画像: {img}")
     print(f"レポート: {report}")
     return EXIT_OK
+
+
+def _work_images(
+    out: Path, cameras: Sequence[str], table: IdTable, notes: list[str]
+) -> tuple[list[Path], list[str]]:
+    """カメラごとに建物の範囲と名前つきパースを作る。(書いたファイル, 名前つきを作れたカメラ) を返す。"""
+    files: list[Path] = []
+    named: list[str] = []
+    for cam in cameras:
+        try:
+            made, cam_notes = make_work_images(out, cam, table)
+        except Exception as e:  # 名前つきの失敗で、書き出し全体を失敗にしない
+            log.exception("名前つきパースを作れませんでした: %s", cam)
+            notes.append(
+                f"{cam} の名前つきパースを作れませんでした（{e}）。本番の絵は書き出せています"
+            )
+            continue
+        notes += cam_notes
+        files += made
+        if made:
+            named.append(cam)
+    return files, named
 
 
 def _finish(run: _Run, forced: bool, notes: Sequence[str]) -> None:

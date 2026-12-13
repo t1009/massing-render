@@ -19,7 +19,7 @@ import shutil
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -50,6 +50,8 @@ class RenderOutput:
     blender_version: str
     seconds: float
     log: Path
+    #: 部品ごとの色分けの絵（カメラの順）
+    ids_images: list[Path] = field(default_factory=list)
 
 
 def parse_version(text: str) -> tuple[int, int, int] | None:
@@ -178,4 +180,5 @@ def run_blender(blender: Path, scene: Path, out: Path, *, timeout: float = TIMEO
         blender_version=str(data.get("blender_version", "")),
         seconds=float(data.get("seconds", time.perf_counter() - start)),
         log=log_path,
+        ids_images=[out / i["file"] for i in data.get("ids", []) if (out / i["file"]).is_file()],
     )
