@@ -240,6 +240,16 @@ class LoadedConfig:
     documents: DocumentIndex | None
     documents_path: Path | None
 
+    @property
+    def documents_folder(self) -> Path | None:
+        """資料フォルダ（書き出しで書いてはいけない所）。一覧の folder、なければ一覧のあるフォルダ。"""
+        if self.documents_path is None:
+            return None
+        base = self.documents_path.parent
+        if self.documents is not None and self.documents.folder:
+            return (base / self.documents.folder).resolve()
+        return base
+
 
 def parse_config(data: Any) -> Config:
     """辞書から条件ファイルの型を作る。壊れていれば ConfigError。"""

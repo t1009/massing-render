@@ -3,6 +3,8 @@
     massing-render check  条件ファイル.yaml [--out 出力先] [-v]
     massing-render render 条件ファイル.yaml [--preview] [--offline] [--scene-only] [--force] [--out 出力先] [-v]
     massing-render doctor
+    massing-render intake 資料フォルダ [--name 物件の名前] [--out 出力先]
+    massing-render pdf 図面.pdf [--page N] [--box x0,y0,x1,y1] [--scale 1/100] [--rotate 90] [--out 出力先]
     massing-render compare 前の版 今の版 [--out 出力先]
     massing-render checkback 書き出しフォルダ 書き込みの画像 [--camera カメラ] [--out 出力先]
 
@@ -14,6 +16,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import logging
+import re
 import sys
 import time
 from collections.abc import Sequence
@@ -103,6 +106,36 @@ def _parser() -> argparse.ArgumentParser:
     d.add_argument("--offline", action="store_true", help="通信を確かめない")
     d.set_defaults(func=cmd_doctor)
 
+    it = sub.add_parser(
+        "intake", help="資料フォルダから資料一覧・ページの画像と文字・条件ファイルのひな形を作る"
+    )
+    it.add_argument("folder", type=Path, help="資料フォルダ（読むだけで、書かない）")
+    it.add_argument("--name", help="物件の名前（半角英数字）。書かなければ資料フォルダの名前")
+    it.add_argument("--out", type=Path, help="出力先。書かなければ作業フォルダの <物件の名前>/")
+    it.set_defaults(func=cmd_intake)
+
+    pd = sub.add_parser(
+        "pdf",
+        help="図面 PDF の範囲を拡大し、寸法の文字と縦横の線の位置を mm（縮尺が分かれば m）で出す",
+    )
+    pd.add_argument("file", type=Path, help="図面の PDF")
+    pd.add_argument("--page", type=int, default=1, help="ページ（1 から）")
+    pd.add_argument(
+        "--box",
+        help="範囲 x0,y0,x1,y1 [mm]（紙の左下が原点、y が上）。書かなければページ全体",
+    )
+    pd.add_argument("--scale", help="縮尺（100 か 1/100）。書かなければ図面の文字から探す")
+    pd.add_argument(
+        "--rotate",
+        type=int,
+        choices=(0, 90, 180, 270),
+        help="時計回りに回す角度。書かなければ文字の向きから決める",
+    )
+    pd.add_argument(
+        "--out", type=Path, help="出力先。書かなければ作業フォルダの pdf/<名前>_p<ページ>/"
+    )
+    pd.set_defaults(func=cmd_pdf)
+
     cp = sub.add_parser(
         "compare", help="前の版と今の版（書き出しフォルダどうし、または画像どうし）を左右に並べる"
     )
@@ -144,7 +177,7 @@ def _prepare(args: argparse.Namespace) -> _Run | int:
     start = time.perf_counter()
     try:
         loaded = load_config(args.config)
-        forbidden = [loaded.documents_path.parent] if loaded.documents_path else []
+        forbidden = [loaded.documents_folder] if loaded.documents_folder else []
         out = output_dir(loaded.config.name, out=args.out, forbidden=forbidden)
     except (ConfigError, OutputDirError) as e:
         print(e, file=sys.stderr)
@@ -360,6 +393,80 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return run_doctor(offline=args.offline)
 
 
+def _numbers(text: str, count: int, what: str) -> tuple[float, ...]:
+    try:
+        values = tuple(float(v) for v in text.split(","))
+    except ValueError:
+        values = ()
+    if len(values) != count:
+        raise ValueError(f"{what} は数を {count} つ、カンマで区切って書いてください: {text}")
+    return values
+
+
+def cmd_intake(args: argparse.Namespace) -> int:
+    """intake: 資料一覧を作る。作れなければ 2。"""
+    from massing_render.intake import IntakeError, intake
+    from massing_render.workdir import workdir_root
+
+    name = args.name or args.folder.resolve().name
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        print(
+            f"物件の名前は半角英数字と _ - で書きます（資料フォルダの名前 {name} は使えません）。"
+            "--name で指定してください",
+            file=sys.stderr,
+        )
+        return EXIT_INPUT
+    out = args.out or workdir_root() / name
+    try:
+        r = intake(args.folder, out, name)
+    except (IntakeError, OSError) as e:
+        print(e, file=sys.stderr)
+        return EXIT_INPUT
+    print(f"intake: 資料 {len(r.entries)} 件（一覧に足した {r.added} 件）")
+    for e in r.entries:
+        pages = f"、{e.pages} ページ" if e.pages else ""
+        print(f"  {e.id}  {e.title}（{e.kind}・{e.use}{pages}）  {e.file}")
+    print(f"資料一覧: {out / 'documents.yaml'}（正本。読んだら read を true に）")
+    print(f"報告: {out / 'intake' / 'report.md'}")
+    for m in r.messages:
+        print(f"  [注意] {m}")
+    return EXIT_OK
+
+
+def cmd_pdf(args: argparse.Namespace) -> int:
+    """pdf: 図面の範囲を拡大し、文字と線の位置を出す。読めなければ 2。"""
+    from massing_render.pdf.doc import parse_scale
+    from massing_render.pdf.read import PdfReadError, read_pdf
+
+    try:
+        box = _numbers(args.box, 4, "--box") if args.box else None
+        scale = parse_scale(args.scale) if args.scale else None
+        r = read_pdf(args.file, args.page, box=box, scale=scale, rotate=args.rotate, out=args.out)
+    except (PdfReadError, ValueError, OSError) as e:
+        print(e, file=sys.stderr)
+        return EXIT_INPUT
+    print(
+        f"{r.path.name} {r.page} ページ: 縮尺 {f'1/{r.scale}' if r.scale else '決めていない'}、"
+        f"線 {len(r.lines)} 本、文字 {len(r.words)} 個"
+    )
+    for ln in r.lines[:30]:
+        where = f"{'y' if ln.orient == 'h' else 'x'} {ln.pos:.2f} mm"
+        if r.scale:
+            where += f"（{ln.pos_m(r.scale):.3f} m）、長さ {ln.length_m(r.scale):.3f} m"
+        else:
+            where += f"、長さ {ln.length:.2f} mm"
+        extra = "、破線" if ln.dashed else ""
+        extra += f"、文字「{ln.frame_of}」の枠かもしれない" if ln.frame_of else ""
+        print(f"  {ln.no} {where}{extra}")
+    if len(r.lines) > 30:
+        print(f"  ほか {len(r.lines) - 30} 本は表に")
+    print(f"表: {r.report}")
+    print(f"拡大画像: {r.zoom}")
+    for m in r.messages:
+        print(f"  [注意] {m}")
+    return EXIT_OK
+
+
 def cmd_compare(args: argparse.Namespace) -> int:
     """compare: 前の版と今の版を並べる。並べられなければ 2。"""
     from massing_render.compare import (
@@ -416,13 +523,36 @@ def cmd_checkback(args: argparse.Namespace) -> int:
     return EXIT_OK if result.notes else EXIT_NG
 
 
+def _join_negative(argv: list[str]) -> list[str]:
+    """「--box -5,0,100,80」を「--box=-5,0,100,80」にまとめる。
+
+    負の数で始まる値は、引数の解析で別の引数と取り違えられる（spec の落とし穴）。
+    """
+    out: list[str] = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if (
+            a.startswith("--")
+            and "=" not in a
+            and i + 1 < len(argv)
+            and re.match(r"-\d", argv[i + 1])
+        ):
+            out.append(f"{a}={argv[i + 1]}")
+            i += 2
+            continue
+        out.append(a)
+        i += 1
+    return out
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """コマンドを実行し、終わりの番号を返す。"""
     # Windows でパイプやファイルに出すと cp932 になる。書けない文字があっても落ちないようにする
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
-    args = _parser().parse_args(argv)
+    args = _parser().parse_args(_join_negative(list(sys.argv[1:] if argv is None else argv)))
     logging.basicConfig(
         level=logging.INFO if args.verbose else logging.WARNING,
         format="%(levelname)s %(name)s: %(message)s",

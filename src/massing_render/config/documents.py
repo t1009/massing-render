@@ -3,6 +3,7 @@
 資料一覧のファイルが正本。段階1では人が手で書き、段階4の intake が同じ形式で作る。
 
 ```yaml
+folder: ../資料                 # 資料フォルダ（一覧のファイルからの相対か絶対）。書かなければ一覧のある所
 documents:
   - {id: A-01, title: 配置図, kind: drawing, use: shape, read: true, file: drawings/A-01.pdf}
   - {id: P-01, title: 竣工写真, kind: photo, use: reference, read: false}
@@ -42,6 +43,8 @@ class DocumentIndex(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    #: 資料フォルダ。file はここからの相対。書かなければ一覧のファイルのあるフォルダ
+    folder: str | None = None
     documents: list[DocumentEntry]
 
     @model_validator(mode="after")

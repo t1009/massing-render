@@ -1,0 +1,537 @@
+"""pdf（図面から寸法を読む）: 指定した範囲の拡大画像（目盛りつき）と、範囲の中の文字・縦横の線の位置を出す。
+
+- CAD から出したベクターの図面なら、線の位置は PDF の線の座標から取る（画像の目分量にしない）。
+  拡大画像には線の番号を書き、表の線と絵の線を見分けられるようにする
+- 縮尺が図面から1つに決まれば、位置と長さをメートルに直す。2つ以上（注記に別の縮尺）なら決めず、
+  メートルの列を出さない。表題欄の縮尺を確かめて --scale で指定させる
+- 横の線には文字を囲む枠の線も混ざる。線のかかる範囲が文字と重なる線に印を付ける
+  （枠の線を屋上の高さと読み違えた例がある）
+- 破線（庇・上の階の出のライン）は、破線の模様でも、短い線の並びでも、1本の破線として出す。
+  見落とすと屋根を通り芯の大きさで小さく作る
+- ページの回転（/Rotate）と、横倒しの図面（文字の向き）に対応する
+
+座標は紙の mm（図面の向きで、左下が原点、y が上）。メートルは「紙の mm × 縮尺の分母 / 1000」で、
+原点は紙の左下のまま（図面の原点に合わせるのは overlay）。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import cv2
+import numpy as np
+from pdfplumber.utils import cluster_objects
+
+from massing_render.fileio import write_text_atomic
+from massing_render.imaging import write_rgb
+from massing_render.pdf.doc import Page, PdfError, Segment, Word, find_scales
+from massing_render.workdir import is_within, repository_root, workdir_root
+
+log = logging.getLogger(__name__)
+
+REPORT = "pdf.md"
+JSON = "pdf.json"
+ZOOM = "zoom.png"
+
+#: 同じ高さ（位置）とみなす線のずれ [mm]
+SAME_POS = 0.1
+#: つながっているとみなす線のすき間 [mm]
+JOIN_GAP = 0.2
+#: 短い線の並びを破線とみなす: 1本の長さの上限・すき間の上限 [mm]・本数の下限
+DASH_PIECE = 8.0
+DASH_GAP = 4.0
+DASH_COUNT = 3
+#: 文字の枠とみなす: 線の長さのうち、文字の範囲（文字の高さだけ広げる）にかかる割合
+FRAME_SHARE = 0.8
+#: 拡大画像の長いほうの辺 [画素] と、拡大の上限 [画素/mm]
+ZOOM_PIXELS = 2400
+MAX_PX_PER_MM = 60.0
+#: 目盛りの余白 [画素]
+RULER = 56
+
+NUMBER_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
+
+
+class PdfReadError(Exception):
+    """読めない（PDF が壊れている・ページがない・出力先が使えない）。"""
+
+
+@dataclass
+class Line:
+    """縦か横の線。座標は紙の mm。"""
+
+    no: str
+    orient: str
+    pos: float
+    start: float
+    end: float
+    dashed: bool = False
+    #: 文字の枠の線かもしれないとき、その文字
+    frame_of: str | None = None
+
+    @property
+    def length(self) -> float:
+        return self.end - self.start
+
+    def pos_m(self, scale: int) -> float:
+        return self.pos * scale / 1000
+
+    def length_m(self, scale: int) -> float:
+        return self.length * scale / 1000
+
+    def kind(self) -> str:
+        return "破線" if self.dashed else "実線"
+
+
+@dataclass
+class TextItem:
+    """文字。座標は紙の mm（x0 は左端、x・y は真ん中）。"""
+
+    text: str
+    x0: float
+    x: float
+    y: float
+    number: float | None
+
+
+@dataclass
+class PdfResult:
+    path: Path
+    page: int
+    pages: int
+    size: tuple[float, float]
+    box: tuple[float, float, float, float]
+    #: 表示の向きから時計回りに回した角度
+    turned: int
+    scale: int | None
+    scales_found: list[int]
+    lines: list[Line]
+    words: list[TextItem]
+    messages: list[str]
+    out: Path
+    zoom: Path
+    report: Path
+    json: Path
+    #: 拡大画像の 1 mm の画素の数
+    px_per_mm: float = 0.0
+    files: list[Path] = field(default_factory=list)
+
+    def to_pixel(self, x: float, y: float) -> tuple[int, int]:
+        """紙の mm → 拡大画像の画素。"""
+        x0, _, _, y1 = self.box
+        return (
+            round(RULER + (x - x0) * self.px_per_mm),
+            round(RULER + (y1 - y) * self.px_per_mm),
+        )
+
+
+def default_out(path: Path, page: int) -> Path:
+    """既定の出力先（作業フォルダの pdf/<ファイル名>_p<ページ>/）。"""
+    return workdir_root() / "pdf" / f"{Path(path).stem}_p{page}"
+
+
+# --- 線をまとめる ----------------------------------------------------------------------------
+
+
+def _join(segs: list[Segment]) -> list[Segment]:
+    """同じ位置の線のうち、つながった線を1本に。"""
+    out: list[Segment] = []
+    for s in sorted(segs, key=lambda s: s.start):
+        if out and s.start <= out[-1].end + JOIN_GAP:
+            out[-1].end = max(out[-1].end, s.end)
+        else:
+            out.append(Segment(s.orient, s.pos, s.start, s.end, s.dashed))
+    return out
+
+
+def _dash_runs(pieces: list[Segment]) -> list[Segment]:
+    """短い線の並び（CAD が破線を線の並びで書き出したもの）を、1本の破線にまとめる。"""
+    out: list[Segment] = []
+    run: list[Segment] = []
+
+    def flush() -> None:
+        if len(run) >= DASH_COUNT:
+            out.append(Segment(run[0].orient, run[0].pos, run[0].start, run[-1].end, True))
+        else:
+            out.extend(run)
+        run.clear()
+
+    for p in pieces:
+        short = p.end - p.start <= DASH_PIECE
+        if short and run and p.start - run[-1].end <= DASH_GAP:
+            run.append(p)
+            continue
+        flush()
+        if short:
+            run.append(p)
+        else:
+            out.append(p)
+    flush()
+    return out
+
+
+def _merge(segs: list[Segment]) -> list[Segment]:
+    merged: list[Segment] = []
+    for orient in ("h", "v"):
+        same = [s for s in segs if s.orient == orient]
+        for group in cluster_objects(same, lambda s: s.pos, SAME_POS):
+            pos = float(np.mean([s.pos for s in group]))
+            for s in group:
+                s.pos = pos
+            solid = _dash_runs(_join([s for s in group if not s.dashed]))
+            dashed = _join([s for s in group if s.dashed])
+            merged += sorted(solid + dashed, key=lambda s: s.start)
+    return merged
+
+
+def _clip(segs: list[Segment], box: tuple[float, float, float, float]) -> list[Segment]:
+    x0, y0, x1, y1 = box
+    out = []
+    for s in segs:
+        lo, hi, (a, b) = (y0, y1, (x0, x1)) if s.orient == "h" else (x0, x1, (y0, y1))
+        if not lo - 1e-6 <= s.pos <= hi + 1e-6:
+            continue
+        start, end = max(s.start, a), min(s.end, b)
+        if end - start > 1e-6:
+            out.append(Segment(s.orient, s.pos, start, end, s.dashed))
+    return out
+
+
+def _frame_of(
+    s: Segment, words: list[Word], rects: list[tuple[float, float, float, float]] = ()
+) -> str | None:
+    """線が文字を囲む枠の線らしければ、その文字。
+
+    1. 線を辺に持つ四角形のうち、文字をぴったり囲むもの（はみ出しが文字の高さの2倍まで）が
+       あれば、いちばん小さい四角形の中の文字。並んだ枠の辺が隣の文字に近くても取り違えない
+    2. 四角形でなければ（線をばらばらに引いた枠）、線にいちばん近い文字
+    """
+    found = _frame_by_rect(s, words, rects)
+    if found:
+        return found
+    best: tuple[float, str] | None = None
+    for w in words:
+        th = _text_height(w)
+        if s.orient == "h":
+            a, b = w.y0, w.y1
+            lo, hi = w.x0 - th, w.x1 + th
+        else:
+            a, b = w.x0, w.x1
+            lo, hi = w.y0 - th, w.y1 + th
+        gap = max(a - s.pos, s.pos - b, 0.0)  # 線から文字までの距離（文字の中なら 0）
+        overlap = min(s.end, hi) - max(s.start, lo)
+        fits = gap <= th and overlap >= FRAME_SHARE * (s.end - s.start)
+        if fits and (best is None or gap < best[0]):
+            best = (gap, w.text)
+    return best[1] if best else None
+
+
+def _text_height(w: Word) -> float:
+    """文字の高さ（縦書きでも小さいほうの辺）。"""
+    return min(w.x1 - w.x0, w.y1 - w.y0)
+
+
+def _frame_by_rect(
+    s: Segment, words: list[Word], rects: list[tuple[float, float, float, float]]
+) -> str | None:
+    best: tuple[float, str] | None = None
+    for rx0, ry0, rx1, ry1 in rects:
+        if s.orient == "h":
+            on_edge = min(abs(s.pos - ry0), abs(s.pos - ry1)) <= SAME_POS
+            lo, hi = rx0, rx1
+        else:
+            on_edge = min(abs(s.pos - rx0), abs(s.pos - rx1)) <= SAME_POS
+            lo, hi = ry0, ry1
+        if not on_edge or s.start < lo - JOIN_GAP or s.end > hi + JOIN_GAP:
+            continue
+        if s.end - s.start < FRAME_SHARE * (hi - lo):
+            continue
+        for w in words:
+            m = 2 * _text_height(w)
+            tight = (
+                -SAME_POS <= w.x0 - rx0 <= m
+                and -SAME_POS <= rx1 - w.x1 <= m
+                and -SAME_POS <= w.y0 - ry0 <= m
+                and -SAME_POS <= ry1 - w.y1 <= m
+            )
+            area = (rx1 - rx0) * (ry1 - ry0)
+            if tight and (best is None or area < best[0]):
+                best = (area, w.text)
+    return best[1] if best else None
+
+
+def _number(text: str, scales: set[str]) -> float | None:
+    if text in scales:
+        return None
+    m = NUMBER_RE.search(text)
+    if not m:
+        return None
+    v = float(m.group(0).replace(",", ""))
+    return int(v) if v.is_integer() else v
+
+
+# --- 拡大画像 ------------------------------------------------------------------------------------
+
+
+def _step(px_per_unit: float) -> float:
+    """目盛りの間隔（画素で 80 以上になる、1・2・5 の倍数）。"""
+    for k in range(-3, 6):
+        for m in (1, 2, 5):
+            step = m * 10**k
+            if step * px_per_unit >= 80:
+                return step
+    return 10**6
+
+
+def _fmt(v: float) -> str:
+    return f"{v:.3f}".rstrip("0").rstrip(".") if abs(v) < 1000 else f"{v:.0f}"
+
+
+def _zoom_image(page: Page, r: PdfResult) -> np.ndarray:
+    x0, y0, x1, y1 = r.box
+    body = page.render(r.box, r.px_per_mm)
+    h, w = body.shape[:2]
+    img = np.full((h + RULER, w + RULER, 3), 255, np.uint8)
+    img[RULER:, RULER:] = body
+    # 目盛り。縮尺が決まればメートル、決まらなければ紙の mm
+    unit = r.scale / 1000 if r.scale else 1.0
+    step = _step(r.px_per_mm / unit)
+    font, fs = cv2.FONT_HERSHEY_SIMPLEX, 0.42
+    for axis in ("x", "y"):
+        lo, hi = (x0, x1) if axis == "x" else (y0, y1)
+        v = np.ceil(lo * unit / step) * step
+        while v <= hi * unit + 1e-9:
+            mm = v / unit
+            px, py = r.to_pixel(mm, y1) if axis == "x" else r.to_pixel(x0, mm)
+            if axis == "x":
+                cv2.line(img, (px, RULER - 10), (px, RULER - 1), (0, 0, 0), 1)
+                cv2.putText(img, _fmt(v), (px + 2, RULER - 14), font, fs, (0, 0, 0), 1, cv2.LINE_AA)
+            else:
+                cv2.line(img, (RULER - 10, py), (RULER - 1, py), (0, 0, 0), 1)
+                cv2.putText(img, _fmt(v), (2, py - 3), font, fs, (0, 0, 0), 1, cv2.LINE_AA)
+            v += step
+    cv2.putText(img, "m" if r.scale else "mm", (4, 16), font, 0.5, (0, 0, 0), 1, cv2.LINE_AA)
+    # 線の番号
+    for ln in r.lines:
+        mid = (ln.start + ln.end) / 2
+        px, py = r.to_pixel(mid, ln.pos) if ln.orient == "h" else r.to_pixel(ln.pos, mid)
+        color = (150, 150, 150) if ln.frame_of else (200, 0, 160) if ln.dashed else (0, 90, 220)
+        cv2.putText(img, ln.no, (px + 3, py - 3), font, 0.5, color, 1, cv2.LINE_AA)
+    return img
+
+
+# --- 表 -------------------------------------------------------------------------------------------
+
+
+def _report(r: PdfResult, scale_note: str) -> str:
+    x0, y0, x1, y1 = r.box
+    lines = [
+        "# 図面の読み取り（pdf）",
+        "",
+        f"- ファイル: {r.path.name}（{r.page} ページ / 全 {r.pages} ページ）",
+        f"- 紙: {r.size[0]:.1f} x {r.size[1]:.1f} mm（図面の向き。左下が原点、y が上）"
+        + (f"。表示の向きから時計回りに {r.turned} 度回した" if r.turned else ""),
+        f"- 範囲: x {x0:.1f}〜{x1:.1f} mm、y {y0:.1f}〜{y1:.1f} mm",
+        f"- 縮尺: {scale_note}",
+        f"- 拡大画像: [{ZOOM}]({ZOOM})（線の番号つき。青は実線、紫は破線、灰色は文字の枠かもしれない線）",
+    ]
+    lines += [f"- 注意: {m}" for m in r.messages]
+    s = r.scale
+    head = "| 番号 | 向き | 位置 [mm] | 始め [mm] | 終わり [mm] | 長さ [mm] |"
+    rule = "| --- | --- | ---: | ---: | ---: | ---: |"
+    if s:
+        head += " 位置 [m] | 始め [m] | 終わり [m] | 長さ [m] |"
+        rule += " ---: | ---: | ---: | ---: |"
+    head += " 種類 | 注 |"
+    rule += " --- | --- |"
+    lines += ["", "## 線", "", head, rule]
+    for ln in r.lines:
+        row = (
+            f"| {ln.no} | {'横' if ln.orient == 'h' else '縦'} | {ln.pos:.2f} | {ln.start:.2f} |"
+            f" {ln.end:.2f} | {ln.length:.2f} |"
+        )
+        if s:
+            row += (
+                f" {ln.pos_m(s):.3f} | {ln.start * s / 1000:.3f} | {ln.end * s / 1000:.3f} |"
+                f" {ln.length_m(s):.3f} |"
+            )
+        note = f"文字「{ln.frame_of}」の枠の線かもしれない" if ln.frame_of else ""
+        if ln.dashed:
+            note = "破線（庇・上の階の出などのライン。見落とさない）" + (
+                f"。{note}" if note else ""
+            )
+        row += f" {ln.kind()} | {note} |"
+        lines.append(row)
+    head = "| 文字 | x [mm] | y [mm] |" + (" x [m] | y [m] |" if s else "") + " 数 |"
+    rule = "| --- | ---: | ---: |" + (" ---: | ---: |" if s else "") + " ---: |"
+    lines += ["", "## 文字", "", head, rule]
+    for w in r.words:
+        row = f"| {w.text.replace('|', '｜')} | {w.x:.2f} | {w.y:.2f} |"
+        if s:
+            row += f" {w.x * s / 1000:.3f} | {w.y * s / 1000:.3f} |"
+        row += f" {'' if w.number is None else w.number} |"
+        lines.append(row)
+    return "\n".join(lines) + "\n"
+
+
+# --- 入口 ------------------------------------------------------------------------------------------
+
+
+def _check_out(out: Path, path: Path) -> None:
+    repo = repository_root()
+    if repo is not None and is_within(out, repo):
+        raise PdfReadError(f"出力先 {out} がリポジトリの中です")
+    if is_within(out, path.parent):
+        raise PdfReadError(
+            f"出力先 {out} が資料のフォルダ（{path.parent}）の中です。資料のフォルダには書きません"
+        )
+
+
+def read_pdf(
+    path: Path,
+    page: int = 1,
+    *,
+    box: tuple[float, float, float, float] | None = None,
+    scale: int | None = None,
+    rotate: int | None = None,
+    out: Path | None = None,
+) -> PdfResult:
+    """図面の1ページを読み、拡大画像・表（Markdown）・JSON を書く。"""
+    path = Path(path)
+    out = Path(out) if out is not None else default_out(path, page)
+    _check_out(out, path)
+    try:
+        with Page(path, page) as pg:
+            return _read(pg, box, scale, rotate, out)
+    except PdfError as e:
+        raise PdfReadError(str(e)) from e
+
+
+def _read(
+    pg: Page,
+    box: tuple[float, float, float, float] | None,
+    scale: int | None,
+    rotate: int | None,
+    out: Path,
+) -> PdfResult:
+    messages: list[str] = []
+    if rotate is None:
+        pg.turn = pg.text_turn()
+        if pg.turn:
+            messages.append(
+                f"文字の向きから、図面が横倒しなので時計回りに {pg.turn} 度回して読みました。"
+                "違うときは --rotate で指定してください"
+            )
+    else:
+        pg.turn = rotate % 360
+    size = pg.size
+    if box is None:
+        box = (0.0, 0.0, size[0], size[1])
+    x0, y0, x1, y1 = box
+    box = (
+        max(0.0, min(x0, x1)),
+        max(0.0, min(y0, y1)),
+        min(size[0], max(x0, x1)),
+        min(size[1], max(y0, y1)),
+    )
+    if box[2] - box[0] <= 0 or box[3] - box[1] <= 0:
+        raise PdfReadError(
+            f"範囲 {x0}, {y0}, {x1}, {y1} が紙（{size[0]:.0f} x {size[1]:.0f} mm）にかかりません"
+        )
+
+    # 縮尺は範囲でなくページ全体の文字から探す（表題欄は範囲の外にあることが多い）
+    found = find_scales(pg.text_lines())
+    if scale is not None:
+        if found and scale not in found:
+            messages.append(
+                f"指定の縮尺 1/{scale} は図面にありません（図面の縮尺: "
+                + "、".join(f"1/{n}" for n in found)
+                + "）。表題欄を確かめてください"
+            )
+        scale_note = f"1/{scale}（指定）"
+    elif len(found) == 1:
+        scale = found[0]
+        scale_note = f"1/{scale}（図面の文字から）"
+    elif found:
+        messages.append(
+            "縮尺が2つ以上あります（" + "、".join(f"1/{n}" for n in found) + "）。注記の別の縮尺と"
+            "取り違えないよう、決めずにメートルの列を出しません。表題欄の縮尺を確かめて --scale で指定してください"
+        )
+        scale_note = "決めていない（" + "、".join(f"1/{n}" for n in found) + "）"
+    else:
+        messages.append("図面に縮尺が見つかりません。メートルに直すには --scale で指定してください")
+        scale_note = "決めていない（見つからない）"
+
+    all_words = pg.words()
+    rects = pg.rects()
+    segs = _merge(pg.segments())
+    if not segs:
+        messages.append(
+            "ベクターの線がありません（スキャンの図面）。拡大画像の目盛りで読んだ値は目分量なので、"
+            "根拠に「目分量」と書いて仮置きにしてください"
+            if pg.has_images()
+            else "このページに線がありません"
+        )
+    inside = _clip(segs, box)
+    inside.sort(key=lambda s: (s.orient, -s.pos if s.orient == "h" else s.pos, s.start))
+    lines, nh, nv = [], 0, 0
+    for s in inside:
+        if s.orient == "h":
+            nh += 1
+            no = f"H{nh}"
+        else:
+            nv += 1
+            no = f"V{nv}"
+        lines.append(
+            Line(no, s.orient, s.pos, s.start, s.end, s.dashed, _frame_of(s, all_words, rects))
+        )
+    scale_words = {w.text for w in all_words if find_scales([w.text])}
+    words = [
+        TextItem(w.text, w.x0, w.x, w.y, _number(w.text, scale_words))
+        for w in all_words
+        if box[0] <= w.x <= box[2] and box[1] <= w.y <= box[3]
+    ]
+    words.sort(key=lambda w: (-w.y, w.x))
+
+    longest = max(box[2] - box[0], box[3] - box[1])
+    out.mkdir(parents=True, exist_ok=True)
+    r = PdfResult(
+        path=pg.path,
+        page=pg.number,
+        pages=pg.count,
+        size=size,
+        box=box,
+        turned=pg.turn,
+        scale=scale,
+        scales_found=found,
+        lines=lines,
+        words=words,
+        messages=messages,
+        out=out,
+        zoom=out / ZOOM,
+        report=out / REPORT,
+        json=out / JSON,
+        px_per_mm=min(MAX_PX_PER_MM, ZOOM_PIXELS / longest),
+    )
+    write_rgb(r.zoom, _zoom_image(pg, r))
+    write_text_atomic(r.report, _report(r, scale_note))
+    data = {
+        "file": str(r.path),
+        "page": r.page,
+        "size_mm": list(r.size),
+        "box_mm": list(r.box),
+        "turned": r.turned,
+        "scale": r.scale,
+        "scales_found": r.scales_found,
+        "lines": [asdict(ln) for ln in r.lines],
+        "words": [asdict(w) for w in r.words],
+        "messages": r.messages,
+    }
+    write_text_atomic(r.json, json.dumps(data, ensure_ascii=False, indent=1))
+    r.files = [r.zoom, r.report, r.json]
+    log.info("%s %d ページ: 線 %d 本、文字 %d 個", r.path.name, r.page, len(lines), len(words))
+    return r

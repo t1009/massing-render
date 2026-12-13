@@ -28,7 +28,16 @@ MIN_PYTHON = (3, 12)
 #: 試した Blender の版と、それより古いと注意を出す版（4.0 でマテリアルの入力名が大きく変わった）
 TESTED_BLENDER = "5.3"
 MIN_BLENDER = (4, 2, 0)
-PACKAGES = ("pydantic", "PyYAML", "shapely", "pillow", "numpy", "opencv-python-headless")
+PACKAGES = (
+    "pydantic",
+    "PyYAML",
+    "shapely",
+    "pillow",
+    "numpy",
+    "opencv-python-headless",
+    "pypdfium2",
+    "pdfplumber",
+)
 
 _LABEL = {Level.OK: "OK", Level.WARN: "注意", Level.NG: "NG"}
 

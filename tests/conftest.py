@@ -32,3 +32,40 @@ BASE_CONFIG = {
 def base_config() -> dict:
     """毎回まっさらな最小の条件ファイル（辞書）を返す。"""
     return copy.deepcopy(BASE_CONFIG)
+
+
+# --- PDF を作る（段階4のテスト） -------------------------------------------------------------
+
+MM = 72 / 25.4
+
+
+@pytest.fixture
+def make_pdf(tmp_path):
+    """reportlab で1ページの PDF を作る。draw(c) は mm で描く関数（c.scale 済み）。
+
+    make_pdf(draw, size=(幅mm, 高さmm), rotation=0, name="drawing.pdf", folder="docs") → パス
+    """
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+    from reportlab.pdfgen import canvas
+
+    pdfmetrics.registerFont(UnicodeCIDFont("HeiseiKakuGo-W5"))
+
+    def make(draw, size=(300, 200), rotation=0, name="drawing.pdf", folder="docs", pages=1):
+        d = tmp_path / folder
+        d.mkdir(parents=True, exist_ok=True)
+        path = d / name
+        c = canvas.Canvas(str(path), pagesize=(size[0] * MM, size[1] * MM))
+        for i in range(pages):
+            c.setPageRotation(rotation)
+            c.saveState()
+            c.scale(MM, MM)
+            c.setLineWidth(0.25)
+            c.setFont("HeiseiKakuGo-W5", 3)
+            draw(c) if pages == 1 else draw(c, i)
+            c.restoreState()
+            c.showPage()
+        c.save()
+        return path
+
+    return make
