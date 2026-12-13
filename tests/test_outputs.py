@@ -193,6 +193,29 @@ def test_前の書き出しが途中で止まった跡は消さずに注意す�
     assert (left / "eye_named.png").is_file()
 
 
+def test_BUG012回帰_カメラに関係のない作業用らしい名前の絵は消さない(tmp_path):
+    # 書き出しフォルダ（intake の一覧やひな形もある）に人が置いた site_mask.png などを、
+    # 作業用の画像の名前の形だというだけで退け、書き出せた後に消した
+    _render_set(tmp_path, "eye")
+    for name in ("site_mask.png", "memo_named.png", "old_ids.png"):
+        (tmp_path / name).write_bytes(b"placed by a person")
+    prev = Manifest(["eye"], PARTS, ["eye"])
+    aside = SetAside.prepare(tmp_path, prev, ["eye"], PARTS)
+    aside.discard()  # 書き出せた
+    names = os.listdir(tmp_path)
+    for name in ("site_mask.png", "memo_named.png", "old_ids.png"):
+        assert name in names, f"{name} が消えた"
+    assert "eye_named.png" not in names  # カメラの作業用の画像は今までどおり退けて捨てる
+
+
+def test_前の記録のカメラの作業用の画像は退ける(tmp_path):
+    # 今回なくしたカメラ（side）の古い作業用の画像は、名前を取り違えないよう今までどおり退ける
+    _render_set(tmp_path, "side")
+    aside = SetAside.prepare(tmp_path, Manifest(["side"], PARTS, ["side"]), ["eye"], PARTS)
+    aside.discard()
+    assert not [n for n in os.listdir(tmp_path) if n.startswith("side_")]
+
+
 @pytest.mark.parametrize("name", ["eye_named.png.tmp.png", "notes.txt"])
 def test_作業用の画像でないものは退けない(tmp_path, name):
     (tmp_path / name).write_text("x", encoding="utf-8")

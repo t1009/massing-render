@@ -191,9 +191,12 @@ class SetAside:
                 self.stamps.setdefault(fold(stem), _stamp(out / name))
                 self._move(name)
                 self.mains.append(name)
+        # 退けるのは、前の記録のカメラと今回のカメラの作業用の画像だけ。名前の形が同じでも、
+        # カメラに関係のない絵（人が置いた site_mask.png など）には触らない（BUG-012）
+        known = set(wanted) | {fold(c) for c in (prev.cameras if prev else [])}
         for name in names:
             split = _split(name)
-            if split:
+            if split and fold(split[0]) in known:
                 self._move(name)
                 self.work.append((name, split[0], split[1]))
         return self
