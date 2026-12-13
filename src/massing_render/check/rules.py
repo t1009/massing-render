@@ -1,7 +1,7 @@
-"""check の判定（spec「check」の 1〜12）。
+"""check の判定（spec「check」の 1〜13）。
 
 どの判定も ``(Context) → list[Finding]`` の関数で、項目ごとに少なくとも1行を返す
-（問題がなければ OK の1行）。13（添景のめり込み）は添景を作る段階2で足す。
+（問題がなければ OK の1行）。
 """
 
 from __future__ import annotations
@@ -15,7 +15,9 @@ from massing_render.check.findings import Finding, Level
 from massing_render.config.documents import DocumentIndex
 from massing_render.config.model import Config
 from massing_render.config.sourced import Sourced, SourceRef, SourceStatus
+from massing_render.geometry.entourage import Body, Entourage, circle, place_entourage
 from massing_render.geometry.measure import Measurements
+from massing_render.geometry.parts import POLE_SIGN_RADIUS
 from massing_render.geometry.polygon import outside_area, overlap_area
 
 #: 率・高さの比較の許容差。浮動小数点の誤差で「ちょうど上限」が NG にならないようにする。
@@ -415,6 +417,60 @@ def check_surroundings(ctx: Context) -> list[Finding]:
     return out
 
 
+# --- 13 添景 ------------------------------------------------------------------
+
+_ENTOURAGE_LABEL = {"car": "車", "person": "人", "tree_trunk": "木の幹", "tree_crown": "木の枝"}
+
+
+def _obstacles(ctx: Context, ent: Entourage) -> list[Body]:
+    """めり込んではいけない形: 本体・立体と、柱（ポール看板の柱・電柱）。"""
+    cfg = ctx.config
+    out = [Body("body", "building", cfg.building.outline.value, 0.0, cfg.building.height.value)]
+    out += [
+        Body(v.name, "building", cfg.volume_outline(v), v.bottom.value, v.top.value)
+        for v in cfg.volumes
+    ]
+    out += [
+        Body(
+            s.name,
+            "column",
+            circle(s.position.value, POLE_SIGN_RADIUS),
+            0.0,
+            s.height.value - s.board.value[1] + 0.1,
+        )
+        for s in cfg.signs
+    ]
+    out += [b for b in ent.bodies if b.kind == "pole"]
+    return out
+
+
+def check_entourage(ctx: Context) -> list[Finding]:
+    """13. 車・人・木が建物や柱にめり込めば要確認（平面で重なり、高さの範囲も重なるとき）。"""
+    ent = place_entourage(ctx.config)
+    obstacles = _obstacles(ctx, ent)
+    items = [b for b in ent.bodies if b.kind in _ENTOURAGE_LABEL]
+    out = []
+    for b in items:
+        for o in obstacles:
+            if b.z0 >= o.z1 or o.z0 >= b.z1:
+                continue
+            a = overlap_area(b.footprint, o.footprint)
+            if a > 0:
+                out.append(
+                    Finding(
+                        13,
+                        "添景",
+                        Level.WARN,
+                        f"{_ENTOURAGE_LABEL[b.kind]} {b.name} が {o.name} にめり込んでいます（平面で {m2(a)}）",
+                    )
+                )
+    if not out:
+        out.append(
+            Finding(13, "添景", Level.OK, f"添景 {len(items)} 個は建物や柱にめり込んでいません")
+        )
+    return out
+
+
 # --- 値の書き方 ---------------------------------------------------------------
 
 
@@ -444,4 +500,5 @@ RULES: tuple[Callable[[Context], list[Finding]], ...] = (
     check_unread_documents,
     check_unlisted_documents,
     check_surroundings,
+    check_entourage,
 )

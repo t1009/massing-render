@@ -28,7 +28,7 @@ def test_見出しと判定のまとめ(base_config):
     assert text.startswith("# check レポート: test_site")
     # 資料一覧がないので 11 が要確認
     assert "要確認" in text
-    assert "NG 0・要確認 1・OK 11" in text  # 1〜12 のうち 11 だけ要確認
+    assert "NG 0・要確認 1・OK 12" in text  # 1〜13 のうち 11 だけ要確認
     assert "2026-12-13 10:00:00" in text
     assert "0.25 秒" in text
 

@@ -1,4 +1,4 @@
-"""check の判定（spec「check」の1〜12）のテスト。
+"""check の判定（spec「check」の1〜13）のテスト。
 
 敷地は 40x30 = 1200 m²、建ぺい率の上限 60%、容積率の上限 200%、高さの制限 10 m。
 """
@@ -38,7 +38,7 @@ def test_最小の物件はNGも要確認もない(base_config):
     bad = [f for f in r.findings if f.level is not Level.OK]
     assert bad == []
     assert r.worst is Level.OK
-    assert {f.no for f in r.findings} == set(range(1, 13))  # どの項目も1行は出る
+    assert {f.no for f in r.findings} == set(range(1, 14))  # どの項目も1行は出る
 
 
 # --- 1 建物の位置 ------------------------------------------------------------
@@ -361,3 +361,65 @@ def test_12_敷地に接するだけならOK(base_config):
         {"name": "east_shop", "outline": [[40, 5], [50, 5], [50, 15], [40, 15]], "height": 8}
     ]
     assert _levels(_run(base_config), 12) == [Level.OK]
+
+
+# --- 13 添景 ------------------------------------------------------------------
+
+
+def _parking(origin, count=2, angle=0):
+    return {"rows": [{"origin": origin, "angle": angle, "count": count, "width": 2.5, "depth": 5}]}
+
+
+def test_13_建物にめり込む車は要確認(base_config):
+    # 本体 (8,0)-(32,20) の中に区画がある
+    base_config["parking"] = _parking([8, 5])
+    base_config["entourage"] = {"cars": 1.0}
+    r = _run(base_config)
+    assert _levels(r, 13) == [Level.WARN, Level.WARN]
+    assert "car_001" in _msgs(r, 13) and "body" in _msgs(r, 13)
+
+
+def test_13_庇の下の車は高さが重ならないのでOK(base_config):
+    # 庇は y 20〜22、高さ 3.0〜3.3。車は y 20.3〜24.7 だが高さ 0〜1.45
+    base_config["volumes"] = [
+        {
+            "name": "canopy",
+            "kind": "canopy",
+            "outline": [[8, 20], [32, 20], [32, 22], [8, 22]],
+            "bottom": 3.0,
+            "top": 3.3,
+            "reason": "北の庇",
+        }
+    ]
+    base_config["parking"] = _parking([10, 20])
+    base_config["entourage"] = {"cars": 1.0}
+    assert _levels(_run(base_config), 13) == [Level.OK]
+
+
+def test_13_木の枝が建物にかかれば要確認_辺で接するだけならOK(base_config):
+    # 枝の半径 2.0。(6,10) なら x 4〜8 で本体の辺 x=8 に接するだけ
+    base_config["entourage"] = {"trees": [[6, 10]]}
+    assert _levels(_run(base_config), 13) == [Level.OK]
+    base_config["entourage"] = {"trees": [[6.5, 10]]}
+    r = _run(base_config)
+    assert _levels(r, 13) == [Level.WARN]
+    assert "tree_01" in _msgs(r, 13)
+
+
+def test_13_ポール看板の柱にめり込む人は要確認(base_config):
+    base_config["signs"] = [
+        {"name": "pole_sign", "position": [2, 2], "height": 8.0, "board": [2.0, 3.0]}
+    ]
+    base_config["entourage"] = {"people": [[2.1, 2.0]]}
+    r = _run(base_config)
+    assert _levels(r, 13) == [Level.WARN]
+    assert "pole_sign" in _msgs(r, 13)
+
+
+def test_13_電柱にめり込む車は要確認(base_config):
+    # 電柱は (15, -0.6)。区画を道路側に置く
+    base_config["parking"] = _parking([13, -5], count=1)  # 車は y -4.7〜-0.3（本体は y 0 から）
+    base_config["entourage"] = {"cars": 1.0}
+    r = _run(base_config)
+    assert _levels(r, 13) == [Level.WARN]
+    assert "utility_pole_01" in _msgs(r, 13)
