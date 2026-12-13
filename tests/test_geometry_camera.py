@@ -183,6 +183,8 @@ def test_正面の平行投影(base_config):
     assert elev.ortho_scale == pytest.approx(24 * (1 + 2 * MARGIN))
     assert elev.location[0] == pytest.approx(20)
     assert elev.location[2] == pytest.approx(3.25)
+    # 立面図と重ねて確かめる用なので、手前の車などの添景は隠す
+    assert elev.hidden_categories == ("entourage",)
 
 
 # --- 自由 ---------------------------------------------------------------------

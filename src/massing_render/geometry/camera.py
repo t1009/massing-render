@@ -66,6 +66,8 @@ class CameraSpec:
     horizon: float | None = None
     #: カメラから建物の中心までの水平の距離 [m]。
     subject_distance: float = 0.0
+    #: このカメラで隠す部品の分け（category）。正面の平行投影は立面図と重ねるので添景を隠す
+    hidden_categories: tuple[str, ...] = ()
     notes: tuple[str, ...] = field(default_factory=tuple)
 
     @property
@@ -320,6 +322,7 @@ def _front_ortho(cfg: Config, cam: Camera, points: list[Vec3]) -> CameraSpec:
         aspect=cam.aspect,
         resolution=_resolution(cfg, cam.aspect),
         subject_distance=standoff,
+        hidden_categories=("entourage",),
     )
 
 

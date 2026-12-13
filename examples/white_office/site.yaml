@@ -1,0 +1,104 @@
+# 見本: 白模型の事務所（架空の物件）
+#
+# 5階建ての箱と塔屋。色・素材を決めない基本計画の段階なので、白模型で書き出す。
+# 上の階の窓の高さは打合せで仮に決めた値なので「仮置き」。白模型は仮置きのままで書き出せる（要確認には出る）。
+# 名前つきパースと checkback（段階3）の見本にも使う。
+#
+# 座標はメートル、x が右（東）、y が上（北）。敷地の南の辺（辺0）が道路に面する。
+#
+# 手で計算した、check の答え:
+#   敷地  36 x 30 = 1,080 ㎡。登記 1,078.52 ㎡ との差 1.48 ㎡ = 0.14%（許容 1%）→ OK
+#   建築面積  本体 28 x 18 = 504 ㎡（塔屋は本体の中、庇は入れない）。504 / 1,080 = 46.67%（上限 80%）→ OK
+#   容積率  延床面積の資料がないので 504 x 5 階 = 2,520 ㎡ と推定。2,520 / 1,080 = 233.33%（上限 400%）→ OK
+#   高さ  いちばん高いのは塔屋のパラペット 23.5 m（制限 31 m）→ OK
+#   根拠  仮置き 10 個（2〜5階の窓の高さ 4 個、周りの建物 3 棟の外形と高さ 6 個）→ 要確認
+
+name: white_office
+description: 見本の架空の物件。駅前通りに面した5階建ての事務所の基本計画（白模型）。
+
+documents: documents.yaml
+
+site:
+  outline: {value: [[0, 0], [36, 0], [36, 30], [0, 30]], source: "A-11: 敷地求積表"}
+  registered_area: {value: 1078.52, source: "R-11: 地積"}
+  road_edges: [0]
+  north: {value: 0, source: "A-11: 方位記号"}
+
+law:
+  coverage_max: {value: 0.8, source: "B-11: 建ぺい率"}
+  floor_area_ratio_max: {value: 4.0, source: "B-11: 容積率"}
+  height_max: {value: 31.0, source: "B-11: 高さの制限"}
+
+building:
+  # 辺0 は南の面（正面）: (4,6) → (32,6)、長さ 28 m。辺1 は東の面、長さ 18 m
+  outline: {value: [[4, 6], [32, 6], [32, 24], [4, 24]], source: "A-11: 建物の外形"}
+  height: {value: 19.5, source: "A-31: 断面 最高の軒", cross: {value: 19.5, source: "A-21: 南立面"}}
+  floors: {value: 5, source: "B-11: 階数"}
+  front_edge: 0
+  facades:
+    # 1階はエントランスの大きなガラス
+    - {kind: glass, edge: 0, along: {value: [2, 26], source: "A-21: 1階"}, z: {value: [0, 3.4], source: "A-21: 1階"}, panes: 8}
+    # 2〜5階の連窓（階高 3.9 m。窓の高さは仮）
+    - {kind: glass, edge: 0, along: {value: [1, 27], source: "A-21: 2階"}, z: {value: [4.7, 6.9], source: "M-11: 窓の高さは仮", provisional: true}, panes: 13}
+    - {kind: glass, edge: 0, along: {value: [1, 27], source: "A-21: 3階"}, z: {value: [8.6, 10.8], source: "M-11: 窓の高さは仮", provisional: true}, panes: 13}
+    - {kind: glass, edge: 0, along: {value: [1, 27], source: "A-21: 4階"}, z: {value: [12.5, 14.7], source: "M-11: 窓の高さは仮", provisional: true}, panes: 13}
+    - {kind: glass, edge: 0, along: {value: [1, 27], source: "A-21: 5階"}, z: {value: [16.4, 18.6], source: "M-11: 窓の高さは仮", provisional: true}, panes: 13}
+    # 東の面の縦長の窓
+    - {kind: glass, edge: 1, along: {value: [3, 15], source: "A-22: 東立面"}, z: {value: [4.7, 18.6], source: "A-22: 東立面"}, panes: 4}
+
+volumes:
+  - name: penthouse
+    kind: penthouse
+    outline: {value: [[20, 14], [28, 14], [28, 21], [20, 21]], source: "A-11: 塔屋の外形"}
+    bottom: {value: 19.5, source: "A-31: 断面"}
+    top: {value: 23.0, source: "A-31: 断面 塔屋"}
+  - name: entrance_canopy
+    kind: canopy
+    outline: {value: [[12, 3.5], [20, 3.5], [20, 6], [12, 6]], source: "A-11: 庇の破線"}
+    bottom: {value: 3.2, source: "A-21: 南立面 庇下端"}
+    top: {value: 3.5, source: "A-21: 南立面 庇上端"}
+    reason: エントランスの庇（A-21 南立面、A-11 配置図の破線）
+
+roofs:
+  - name: roof_main
+    on: body
+    parapet_top: {value: 20.6, source: "A-31: 断面 パラペット天端"}
+  - name: roof_ph
+    on: penthouse
+    parapet_top: {value: 23.5, source: "A-31: 断面 塔屋パラペット天端"}
+
+roads:
+  - kind: road
+    outline: {value: [[-24, -13], [60, -13], [60, -3], [-24, -3]], source: "A-11: 道路幅員 10 m"}
+  - kind: sidewalk
+    outline: {value: [[-24, -3], [60, -3], [60, 0], [-24, 0]], source: "A-11: 歩道 3 m"}
+    step: {value: 0.15, source: "A-11: 歩道の段差"}
+
+surroundings:
+  - name: east_bldg
+    outline: {value: [[40, 0], [56, 0], [56, 26], [40, 26]], source: "MAP-11", provisional: true}
+    height: {value: 15.0, source: "MAP-11: 4階建ての目安", provisional: true}
+  - name: west_bldg
+    outline: {value: [[-22, 2], [-4, 2], [-4, 24], [-22, 24]], source: "MAP-11", provisional: true}
+    height: {value: 12.0, source: "MAP-11: 3階建ての目安", provisional: true}
+  - name: north_bldg
+    outline: {value: [[2, 34], [34, 34], [34, 50], [2, 50]], source: "MAP-11", provisional: true}
+    height: {value: 21.0, source: "MAP-11: 6階建ての目安", provisional: true}
+
+entourage:
+  people: [[14, -1.5], [17, -1.8], [24, -1.2]]
+  trees: [[1.5, 3], [34.5, 3]]
+
+cameras:
+  - {name: eye_main, kind: eye, aspect: 1.4}
+  - {name: eye_corner, kind: eye, offset: -14, aspect: 1.5}
+  - {name: aerial_sw, kind: aerial, azimuth: -35, aspect: 1.6}
+  - {name: front_elev, kind: front_ortho, aspect: 1.6}
+
+light:
+  when: 2026-10-15 10:30:00+09:00
+  latitude: 35.0
+  longitude: 135.5
+  mode: day
+
+look: white_model

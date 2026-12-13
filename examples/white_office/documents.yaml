@@ -1,0 +1,11 @@
+# 資料一覧（架空の物件）。基本計画の段階なので、色・素材の資料はまだない。
+documents:
+  - {id: A-11, title: 配置図 1/200, kind: drawing, use: shape, read: true, file: drawings/A-11.pdf}
+  - {id: A-21, title: 南立面図 1/200, kind: drawing, use: shape, read: true, file: drawings/A-21.pdf}
+  - {id: A-22, title: 東立面図 1/200, kind: drawing, use: shape, read: true, file: drawings/A-22.pdf}
+  - {id: A-31, title: 断面図 1/200, kind: drawing, use: shape, read: true, file: drawings/A-31.pdf}
+  - {id: B-11, title: 計画概要, kind: other, use: shape, read: true, file: B-11.pdf}
+  - {id: R-11, title: 登記事項（土地）, kind: registry, use: shape, read: true, file: R-11.pdf}
+  - {id: M-11, title: 打合せ記録 2026-12-02（基本計画）, kind: minutes, use: presentation, read: true, file: M-11.md}
+  - {id: MAP-11, title: 地理院地図の写し（周りの建物の目安）, kind: map, use: presentation, read: true,
+     file: map/MAP-11.png}

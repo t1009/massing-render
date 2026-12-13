@@ -55,3 +55,56 @@ def test_ロードサイドの店舗_コマンドで動く(tmp_path, monkeypatch
     monkeypatch.setenv(ENV_WORKDIR, str(tmp_path))
     assert main(["check", str(ROADSIDE)]) == 0
     assert (tmp_path / "roadside_store" / "report.md").is_file()
+
+
+# --- 白模型の事務所 -----------------------------------------------------------
+
+OFFICE = EXAMPLES / "white_office" / "site.yaml"
+
+
+@pytest.fixture(scope="module")
+def office():
+    loaded = load_config(OFFICE)
+    return evaluate(loaded.config, loaded.documents)
+
+
+def test_白模型の事務所_計算した値(office):
+    m = office.measurements
+    assert m.site_area_shape == pytest.approx(1080.0)  # 36*30
+    assert m.building_area == pytest.approx(504.0)  # 28*18、塔屋は中、庇は入れない
+    assert m.floor_area == pytest.approx(2520.0)  # 504*5（推定）
+    assert m.floor_area_estimated is True
+    assert m.floor_area_ratio == pytest.approx(2520 / 1080)
+    assert (m.max_height, m.max_height_part) == (23.5, "roof_ph")
+
+
+def test_白模型の事務所_NGなしで仮置き10個が要確認(office):
+    assert office.count(Level.NG) == 0
+    warns = [f for f in office.findings if f.level is Level.WARN]
+    assert len(warns) == 10
+    assert {f.no for f in warns} == {8}
+
+
+# --- 2つの見本の scene.json ----------------------------------------------------
+
+
+@pytest.mark.parametrize("path", [ROADSIDE, OFFICE])
+def test_見本のscene_jsonを作れる(path):
+    import json
+
+    from massing_render.scene.build import build_scene
+
+    cfg = load_config(path).config
+    scene = json.loads(json.dumps(build_scene(cfg)))
+    names = [o["name"].casefold() for o in scene["objects"]]
+    assert len(names) == len(set(names))
+    assert {c["name"] for c in scene["cameras"]} == {c.name for c in cfg.cameras}
+    for o in scene["objects"]:
+        assert o["material"] in scene["materials"]
+    if cfg.look == "white_model":
+        assert set(scene["materials"]) <= {
+            "mr_white",
+            "mr_white_glass",
+            "mr_white_ground",
+            "mr_white_line",
+        }

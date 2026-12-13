@@ -31,10 +31,19 @@ def render_report(
     written: Sequence[Path],
     elapsed: float,
     now: dt.datetime,
+    command: str = "check",
+    forced: bool = False,
+    notes: Sequence[str] = (),
 ) -> str:
-    """レポートの Markdown を作る。"""
+    """レポートの Markdown を作る。command は check か render。"""
     cfg, m = result.config, result.measurements
-    lines: list[str] = [f"# check レポート: {cfg.name}", ""]
+    lines: list[str] = [f"# {command} レポート: {cfg.name}", ""]
+    if forced:
+        lines += [
+            "> **強制の指定（--force）で、NG があるまま書き出しました。** "
+            "人に頼まれたときだけ使う指定です。この絵を外に出す前に NG を直してください。",
+            "",
+        ]
     if cfg.description:
         lines += [cfg.description, ""]
 
@@ -90,6 +99,10 @@ def render_report(
     for path, s in result.values:
         cross = f"{format_value(s.cross.value)}（{s.cross.source}）" if s.cross else ""
         lines.append(_row(path, format_value(s.value), s.source or "—", s.status.value, cross))
+
+    if notes:
+        lines += ["", "## 書き出しの注意", ""]
+        lines += [f"- {cell(n)}" for n in notes]
 
     lines += ["", "## 書き出したもの", ""]
     lines += [f"- {cell(p)}" for p in written]

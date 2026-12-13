@@ -9,3 +9,4 @@
 | [0003](0003-geometry-blender-split.md) | 形の計算と Blender の分け方 |
 | [0004](0004-stage1-check-rules.md) | 段階1の判定の決め（shapely・建築面積・許容差・高さ・作業フォルダ） |
 | [0005](0005-names.md) | 名前の決まり |
+| [0006](0006-stage2a-scene.md) | 段階2a: 形・カメラ・光の計算と scene.json |

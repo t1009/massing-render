@@ -67,6 +67,7 @@ def _camera(c: CameraSpec) -> dict[str, Any]:
         "resolution": list(c.resolution),
         "clip_start": 0.1,
         "clip_end": 5000.0,
+        "hidden_categories": list(c.hidden_categories),
     }
 
 
