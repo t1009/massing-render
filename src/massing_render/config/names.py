@@ -8,7 +8,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from massing_render.naming import OUTPUT_SUFFIXES, RESERVED_PART_NAMES, fold, is_suffixed
+from massing_render.naming import (
+    DEFAULT_MATERIAL_PREFIX,
+    OUTPUT_SUFFIXES,
+    RESERVED_PART_NAMES,
+    fold,
+    is_suffixed,
+)
 
 if TYPE_CHECKING:
     from massing_render.config.model import Config
@@ -80,4 +86,11 @@ def name_problems(cfg: Config) -> list[str]:
                     f"@{path}: カメラ名 '{cam.name}' は出力の接尾辞 '{suffix}' で終わり、"
                     f"作業用の画像と紛れるので使えません"
                 )
+    # 5. 材料: 道具の既定の材料（mr_ で始まる）と紛れる名前
+    for key in cfg.materials:
+        if fold(key).startswith(fold(DEFAULT_MATERIAL_PREFIX)):
+            problems.append(
+                f"@materials.{key}: 材料の名前は '{DEFAULT_MATERIAL_PREFIX}' で始められません"
+                f"（道具の既定の材料の名前と紛れるため）"
+            )
     return problems

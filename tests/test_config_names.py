@@ -112,3 +112,9 @@ def test_BUG001回帰_ポール看板にpole_signと名づけられる(base_conf
     ]
     cfg = parse_config(base_config)
     assert cfg.signs[0].name == "pole_sign"
+
+
+@pytest.mark.parametrize("name", ["mr_glass", "MR_wall"])
+def test_材料の名前はmr_で始められない(base_config, name):
+    base_config["materials"] = {name: {"color": "#FFFFFF"}}
+    assert f"materials.{name}" in _errors(base_config)

@@ -33,6 +33,9 @@ NAME_SEPARATORS: tuple[str, ...] = ("_", "-")
 #: カメラ名がこれで終わると、別のカメラの作業用の画像と紛れる。
 OUTPUT_SUFFIXES: tuple[str, ...] = ("_named", "_ids", "_mask", "_work")
 
+#: 道具の既定の材料の名前の頭。条件ファイルの材料には使えない。
+DEFAULT_MATERIAL_PREFIX = "mr_"
+
 
 def fold(name: str) -> str:
     """大文字小文字をそろえる（比較用）。"""
