@@ -3,6 +3,8 @@
 座標は紙の mm（表示の向きで、左下が原点、y が上）。正解は描いた座標から手で決める。
 """
 
+import json
+
 import numpy as np
 import pytest
 
@@ -235,6 +237,102 @@ def test_枠が近くに2つあれば近いほうの文字の枠にする(make_p
     assert _h(r, 155).frame_of == "PH"
 
 
+def _d(r, a, b):
+    """端が a・b [mm] の斜めの線（どちらの端が先かは問わない）。"""
+    want = {a, b}
+    for ln in r.slants:
+        ends = {(round(ln.x0, 1), round(ln.y0, 1)), (round(ln.x1, 1), round(ln.y1, 1))}
+        if ends == want:
+            return ln
+    raise AssertionError(f"{a}〜{b} の斜めの線がない: {r.slants}")
+
+
+def test_斜めの線を端の向きのままメートルで出す(make_pdf, tmp_path):
+    # 外接する箱は同じでも、右上がりと右下がりを取り違えない
+    def draw(c):
+        c.line(100, 20, 160, 60)  # 右上がり。長さ √(60² + 40²) = 72.111 mm
+        c.line(100, 160, 160, 120)  # 右下がり
+        c.drawString(20, 190, "S=1/100")
+
+    r = read_pdf(make_pdf(draw), out=tmp_path)
+    up = _d(r, (100, 20), (160, 60))
+    assert up.length == pytest.approx(72.111, abs=0.01)
+    assert up.length_m(r.scale) == pytest.approx(7.2111, abs=0.001)
+    assert up.angle == pytest.approx(33.69, abs=0.01)  # atan(40 / 60)、x の向きから左回り
+    down = _d(r, (100, 160), (160, 120))
+    assert down.angle == pytest.approx(146.31, abs=0.01)
+    assert not [ln for ln in r.lines if ln.orient == "v"], "斜めの線を縦の線にした"
+    img = read_rgb(r.zoom)
+    px, py = r.to_pixel(130, 40)  # 右上がりの線の真ん中
+    assert img[py - 2 : py + 3, px - 2 : px + 3].min() < 100
+    report = r.report.read_text(encoding="utf-8")
+    assert "## 斜めの線" in report and "| D1 |" in report
+    data = json.loads(r.json.read_text(encoding="utf-8"))
+    assert len(data["slants"]) == 2
+
+
+def test_斜めの辺のある敷地を辺ごとに出す(make_pdf, tmp_path):
+    def draw(c):
+        p = c.beginPath()
+        p.moveTo(20, 20)
+        p.lineTo(120, 20)
+        p.lineTo(140, 90)
+        p.lineTo(30, 80)
+        p.close()  # 閉じた辺 (30, 80)〜(20, 20) も1本の線
+        c.drawPath(p)
+
+    r = read_pdf(make_pdf(draw), out=tmp_path)
+    h = _h(r, 20)
+    assert (h.start, h.end) == (pytest.approx(20, abs=0.05), pytest.approx(120, abs=0.05))
+    _d(r, (120, 20), (140, 90))
+    _d(r, (140, 90), (30, 80))
+    closing = _d(r, (30, 80), (20, 20))
+    assert closing.length == pytest.approx((10**2 + 60**2) ** 0.5, abs=0.01)  # 60.83
+    assert len(r.slants) == 3
+
+
+def test_分かれた斜めの線をつなぎ_平行な線はつながない(make_pdf, tmp_path):
+    def draw(c):
+        c.line(10, 10, 40, 30)
+        c.line(40, 30, 70, 50)  # 同じ向きで続く（CAD は1本の線を分けて書き出す）
+        c.line(10, 20, 70, 60)  # 平行で 10 mm 上
+
+    r = read_pdf(make_pdf(draw), out=tmp_path)
+    _d(r, (10, 10), (70, 50))
+    _d(r, (10, 20), (70, 60))
+    assert len(r.slants) == 2
+
+
+def test_斜めの線は範囲で切る(make_pdf, tmp_path):
+    r = read_pdf(make_pdf(lambda c: c.line(100, 20, 160, 60)), box=(0, 0, 130, 200), out=tmp_path)
+    _d(r, (100, 20), (130, 40))
+
+
+def test_BUG005回帰_曲線の両端を直線と読まない(make_pdf, tmp_path):
+    # 半円を1つの曲線で描くと、PDF の部品は両端を結んだ水平の線（弦）も返す。
+    # 扉の開き・円柱の図面で、ない線を屋根や床の高さと読み違える
+    def draw(c):
+        p = c.beginPath()
+        p.moveTo(50, 100)
+        p.curveTo(50, 130, 90, 130, 90, 100)  # 半円のアーチ
+        c.drawPath(p)
+        c.circle(200, 100, 20)
+        p = c.beginPath()  # 直線と曲線が混ざった線
+        p.moveTo(10, 10)
+        p.lineTo(40, 10)
+        p.curveTo(50, 10, 60, 20, 60, 30)
+        p.lineTo(60, 50)
+        c.drawPath(p)
+
+    r = read_pdf(make_pdf(draw), out=tmp_path)
+    assert not [ln for ln in r.lines if ln.orient == "h" and ln.pos == pytest.approx(100)]
+    assert r.slants == []  # 円の弦を斜めの線にしない
+    h = _h(r, 10)
+    assert (h.start, h.end) == (pytest.approx(10, abs=0.05), pytest.approx(40, abs=0.05))
+    v = [ln for ln in r.lines if ln.orient == "v"]
+    assert len(v) == 1 and (v[0].start, v[0].end) == (pytest.approx(30), pytest.approx(50))
+
+
 def test_破線の模様で描いた線を破線として出す(make_pdf, tmp_path):
     def draw(c):
         c.setDash(2, 1)
@@ -333,6 +431,16 @@ def test_コマンド_負の数の範囲も読める(make_pdf, tmp_path, capsys)
     assert code == 0
     out = capsys.readouterr().out
     assert "H1" in out and "1/100" in out
+
+
+def test_コマンド_斜めの線も出す(make_pdf, tmp_path, capsys):
+    from massing_render.cli import main
+
+    path = make_pdf(lambda c: (c.line(100, 20, 160, 60), c.drawString(10, 10, "S=1/100")))
+    assert main(["pdf", str(path), "--out", str(tmp_path / "o")]) == 0
+    out = capsys.readouterr().out
+    assert "斜めの線 1 本" in out
+    assert "D1 (100.00, 20.00)〜(160.00, 60.00) mm、長さ 7.211 m、角度 33.69 度" in out
 
 
 def test_コマンド_読めないPDFは2(tmp_path, capsys):

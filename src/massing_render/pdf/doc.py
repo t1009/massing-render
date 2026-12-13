@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 import warnings
@@ -28,6 +29,8 @@ with warnings.catch_warnings():
     warnings.simplefilter("ignore")
     import pdfplumber
     import pypdfium2 as pdfium
+
+log = logging.getLogger(__name__)
 
 #: 1 pt の mm
 PT = 25.4 / 72
@@ -79,6 +82,21 @@ class Segment:
     start: float
     end: float
     dashed: bool
+
+
+@dataclass
+class Slant:
+    """斜めの線分。座標は図面の向きの mm。"""
+
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+    dashed: bool
+
+
+#: 縦・横とみなす、端どうしのずれ [mm]
+STRAIGHT_TOL = 0.05
 
 
 class Page:
@@ -166,20 +184,71 @@ class Page:
         lines = [t["text"] for t in self._p.extract_text_lines(strip=True)]
         return lines + [w.text for w in self.words()]
 
-    def segments(self) -> list[Segment]:
+    def _pieces(self) -> list[tuple[tuple[float, float], tuple[float, float], bool]]:
+        """まっすぐな線分 (端, 端, 破線か)。座標は図面の向きの mm。
+
+        pdfplumber の線・四角形・曲線の、描き方（path の m・l・c・h）と端の点（pts）から組み立てる。
+        曲線（c）の部分は線にしない。pdfplumber の edges は曲線の両端を結んだ線（弦）も返すので
+        使わない（BUG-005）。斜めの線は edges では外接する箱しか分からず、向きが決まらない
+        """
         out = []
-        for e in self._p.edges:
-            a = self.to_mm(e["x0"], e["top"])
-            b = self.to_mm(e["x1"], e["bottom"])
-            dashed = _is_dashed(e.get("dash"))
-            if abs(a[1] - b[1]) < 0.05:
+        for obj in (*self._p.lines, *self._p.rects, *self._p.curves):
+            dashed = _is_dashed(obj.get("dash"))
+            pts = [self.to_mm(x, t) for x, t in obj.get("pts") or []]
+            ops = [step[0] for step in obj.get("path") or []]
+            # 閉じ（h）に点を数えるかは物による（曲線は数え、四角形は数えない）
+            h_has_point = len(pts) == len(ops)
+            if not h_has_point and len(pts) != sum(op != "h" for op in ops):
+                # 描き方が分からない。直線と四角形は点を順につなぐ。曲線は弦を作らないよう捨てる
+                if obj["object_type"] == "curve":
+                    log.debug("描き方の分からない曲線を飛ばす: %s", ops)
+                    continue
+                ops = (
+                    ["m"] + ["l"] * (len(pts) - 1) + (["h"] if obj["object_type"] == "rect" else [])
+                )
+            it = iter(pts)
+            start = cur = None
+            for op in ops:
+                if op == "h":
+                    if h_has_point:
+                        next(it)
+                    if cur is not None and start is not None and cur != start:
+                        out.append((cur, start, dashed))
+                    cur = start
+                    continue
+                pt = next(it)
+                if op == "m":
+                    start = cur = pt
+                elif op == "l":
+                    if cur is not None and cur != pt:
+                        out.append((cur, pt, dashed))
+                    cur = pt
+                else:  # 曲線（c・v・y）は線にしない
+                    cur = pt
+        return out
+
+    def segments(self) -> list[Segment]:
+        """縦か横の線分。"""
+        out = []
+        for a, b, dashed in self._pieces():
+            if abs(a[1] - b[1]) < STRAIGHT_TOL:
                 out.append(
                     Segment("h", (a[1] + b[1]) / 2, min(a[0], b[0]), max(a[0], b[0]), dashed)
                 )
-            elif abs(a[0] - b[0]) < 0.05:
+            elif abs(a[0] - b[0]) < STRAIGHT_TOL:
                 out.append(
                     Segment("v", (a[0] + b[0]) / 2, min(a[1], b[1]), max(a[1], b[1]), dashed)
                 )
+        return out
+
+    def slants(self) -> list[Slant]:
+        """斜めの線分（縦でも横でもないもの）。端は左から右の順（縦に近ければ下から上）。"""
+        out = []
+        for a, b, dashed in self._pieces():
+            if abs(a[1] - b[1]) < STRAIGHT_TOL or abs(a[0] - b[0]) < STRAIGHT_TOL:
+                continue
+            (x0, y0), (x1, y1) = sorted((a, b))
+            out.append(Slant(x0, y0, x1, y1, dashed))
         return out
 
     def rects(self) -> list[tuple[float, float, float, float]]:

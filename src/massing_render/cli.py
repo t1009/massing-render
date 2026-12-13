@@ -448,7 +448,7 @@ def cmd_pdf(args: argparse.Namespace) -> int:
         return EXIT_INPUT
     print(
         f"{r.path.name} {r.page} ページ: 縮尺 {f'1/{r.scale}' if r.scale else '決めていない'}、"
-        f"線 {len(r.lines)} 本、文字 {len(r.words)} 個"
+        f"線 {len(r.lines)} 本、斜めの線 {len(r.slants)} 本、文字 {len(r.words)} 個"
     )
     for ln in r.lines[:30]:
         where = f"{'y' if ln.orient == 'h' else 'x'} {ln.pos:.2f} mm"
@@ -461,6 +461,13 @@ def cmd_pdf(args: argparse.Namespace) -> int:
         print(f"  {ln.no} {where}{extra}")
     if len(r.lines) > 30:
         print(f"  ほか {len(r.lines) - 30} 本は表に")
+    for ln in r.slants[:10]:
+        ends = f"({ln.x0:.2f}, {ln.y0:.2f})〜({ln.x1:.2f}, {ln.y1:.2f}) mm"
+        size = f"長さ {ln.length_m(r.scale):.3f} m" if r.scale else f"長さ {ln.length:.2f} mm"
+        extra = "、破線" if ln.dashed else ""
+        print(f"  {ln.no} {ends}、{size}、角度 {ln.angle:.2f} 度{extra}")
+    if len(r.slants) > 10:
+        print(f"  ほか斜めの線 {len(r.slants) - 10} 本は表に")
     print(f"表: {r.report}")
     print(f"拡大画像: {r.zoom}")
     for m in r.messages:

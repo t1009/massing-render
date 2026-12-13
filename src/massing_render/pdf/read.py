@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -25,10 +26,12 @@ from pathlib import Path
 import cv2
 import numpy as np
 from pdfplumber.utils import cluster_objects
+from shapely.geometry import LineString
+from shapely.geometry import box as shapely_box
 
 from massing_render.fileio import write_text_atomic
 from massing_render.imaging import write_rgb
-from massing_render.pdf.doc import Page, PdfError, Segment, Word, find_scales
+from massing_render.pdf.doc import Page, PdfError, Segment, Slant, Word, find_scales
 from massing_render.workdir import is_within, repository_root, workdir_root
 
 log = logging.getLogger(__name__)
@@ -88,6 +91,33 @@ class Line:
 
 
 @dataclass
+class SlantLine:
+    """斜めの線。座標は紙の mm。端は左から右の順。"""
+
+    no: str
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+    dashed: bool = False
+
+    @property
+    def length(self) -> float:
+        return math.hypot(self.x1 - self.x0, self.y1 - self.y0)
+
+    @property
+    def angle(self) -> float:
+        """x の向きから左回りの角度 [度]（0 以上 180 未満）。"""
+        return math.degrees(math.atan2(self.y1 - self.y0, self.x1 - self.x0)) % 180
+
+    def length_m(self, scale: int) -> float:
+        return self.length * scale / 1000
+
+    def kind(self) -> str:
+        return "破線" if self.dashed else "実線"
+
+
+@dataclass
 class TextItem:
     """文字。座標は紙の mm（x0 は左端、x・y は真ん中）。"""
 
@@ -119,6 +149,7 @@ class PdfResult:
     #: 拡大画像の 1 mm の画素の数
     px_per_mm: float = 0.0
     files: list[Path] = field(default_factory=list)
+    slants: list[SlantLine] = field(default_factory=list)
 
     def to_pixel(self, x: float, y: float) -> tuple[int, int]:
         """紙の mm → 拡大画像の画素。"""
@@ -186,6 +217,67 @@ def _merge(segs: list[Segment]) -> list[Segment]:
             dashed = _join([s for s in group if s.dashed])
             merged += sorted(solid + dashed, key=lambda s: s.start)
     return merged
+
+
+def _angle(s: Slant) -> float:
+    """x の向きから左回りの角度 [度]（0 以上 180 未満）。"""
+    return math.degrees(math.atan2(s.y1 - s.y0, s.x1 - s.x0)) % 180
+
+
+def _merge_slants(slants: list[Slant]) -> list[Slant]:
+    """同じ直線の上で、つながった斜めの線を1本に（CAD は1本の線を分けて書き出す）。
+
+    向き（0.1 度まで）で分け、直線までの距離（SAME_POS まで）で分けてから、直線に沿ってつなぐ。
+    """
+    merged: list[Slant] = []
+    for dashed in (False, True):
+        same = [s for s in slants if s.dashed == dashed]
+        for by_angle in cluster_objects(same, _angle, 0.1):
+            t = math.radians(float(np.mean([_angle(s) for s in by_angle])))
+            u = (math.cos(t), math.sin(t))
+            offset = {id(s): -s.x0 * u[1] + s.y0 * u[0] for s in by_angle}
+            for line in cluster_objects(by_angle, lambda s, o=offset: o[id(s)], SAME_POS):
+                merged += _join_along(line, u, dashed)
+    return merged
+
+
+def _join_along(line: list[Slant], u: tuple[float, float], dashed: bool) -> list[Slant]:
+    """1本の直線の上の線を、直線に沿った位置で並べ、すき間が JOIN_GAP までならつなぐ。"""
+
+    def along(p: tuple[float, float]) -> float:
+        return p[0] * u[0] + p[1] * u[1]
+
+    spans = sorted(
+        (sorted([(s.x0, s.y0), (s.x1, s.y1)], key=along) for s in line),
+        key=lambda ab: along(ab[0]),
+    )
+    out: list[Slant] = []
+    a, b = spans[0]
+    for c, d in spans[1:]:
+        if along(c) <= along(b) + JOIN_GAP:
+            if along(d) > along(b):
+                b = d
+        else:
+            out.append(_slant((a, b), dashed))
+            a, b = c, d
+    out.append(_slant((a, b), dashed))
+    return out
+
+
+def _slant(ends, dashed: bool) -> Slant:
+    (x0, y0), (x1, y1) = sorted(ends)
+    return Slant(x0, y0, x1, y1, dashed)
+
+
+def _clip_slants(slants: list[Slant], box: tuple[float, float, float, float]) -> list[Slant]:
+    """範囲の中の部分（shapely で切る）。"""
+    area = shapely_box(*box)
+    out = []
+    for s in slants:
+        part = LineString([(s.x0, s.y0), (s.x1, s.y1)]).intersection(area)
+        if isinstance(part, LineString) and part.length > 1e-6:
+            out.append(_slant(list(part.coords), s.dashed))
+    return out
 
 
 def _clip(segs: list[Segment], box: tuple[float, float, float, float]) -> list[Segment]:
@@ -321,6 +413,10 @@ def _zoom_image(page: Page, r: PdfResult) -> np.ndarray:
         px, py = r.to_pixel(mid, ln.pos) if ln.orient == "h" else r.to_pixel(ln.pos, mid)
         color = (150, 150, 150) if ln.frame_of else (200, 0, 160) if ln.dashed else (0, 90, 220)
         cv2.putText(img, ln.no, (px + 3, py - 3), font, 0.5, color, 1, cv2.LINE_AA)
+    for ln in r.slants:
+        px, py = r.to_pixel((ln.x0 + ln.x1) / 2, (ln.y0 + ln.y1) / 2)
+        color = (200, 0, 160) if ln.dashed else (0, 90, 220)
+        cv2.putText(img, ln.no, (px + 3, py - 3), font, 0.5, color, 1, cv2.LINE_AA)
     return img
 
 
@@ -366,6 +462,25 @@ def _report(r: PdfResult, scale_note: str) -> str:
             )
         row += f" {ln.kind()} | {note} |"
         lines.append(row)
+    if r.slants:
+        head = "| 番号 | 始め x [mm] | 始め y [mm] | 終わり x [mm] | 終わり y [mm] | 長さ [mm] | 角度 [度] |"
+        rule = "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"
+        if s:
+            head += " 始め x [m] | 始め y [m] | 終わり x [m] | 終わり y [m] | 長さ [m] |"
+            rule += " ---: | ---: | ---: | ---: | ---: |"
+        head += " 種類 |"
+        rule += " --- |"
+        lines += ["", "## 斜めの線", "", "角度は x の向きから左回り。", "", head, rule]
+        for ln in r.slants:
+            row = (
+                f"| {ln.no} | {ln.x0:.2f} | {ln.y0:.2f} | {ln.x1:.2f} | {ln.y1:.2f} |"
+                f" {ln.length:.2f} | {ln.angle:.2f} |"
+            )
+            if s:
+                row += "".join(f" {v * s / 1000:.3f} |" for v in (ln.x0, ln.y0, ln.x1, ln.y1))
+                row += f" {ln.length_m(s):.3f} |"
+            row += f" {ln.kind()} |"
+            lines.append(row)
     head = "| 文字 | x [mm] | y [mm] |" + (" x [m] | y [m] |" if s else "") + " 数 |"
     rule = "| --- | ---: | ---: |" + (" ---: | ---: |" if s else "") + " ---: |"
     lines += ["", "## 文字", "", head, rule]
@@ -469,7 +584,8 @@ def _read(
     all_words = pg.words()
     rects = pg.rects()
     segs = _merge(pg.segments())
-    if not segs:
+    all_slants = _merge_slants(pg.slants())
+    if not segs and not all_slants:
         messages.append(
             "ベクターの線がありません（スキャンの図面）。拡大画像の目盛りで読んだ値は目分量なので、"
             "根拠に「目分量」と書いて仮置きにしてください"
@@ -489,6 +605,12 @@ def _read(
         lines.append(
             Line(no, s.orient, s.pos, s.start, s.end, s.dashed, _frame_of(s, all_words, rects))
         )
+    slants = [
+        SlantLine(f"D{i}", s.x0, s.y0, s.x1, s.y1, s.dashed)
+        for i, s in enumerate(
+            sorted(_clip_slants(all_slants, box), key=lambda s: (-max(s.y0, s.y1), s.x0)), 1
+        )
+    ]
     scale_words = {w.text for w in all_words if find_scales([w.text])}
     words = [
         TextItem(w.text, w.x0, w.x, w.y, _number(w.text, scale_words))
@@ -516,6 +638,7 @@ def _read(
         report=out / REPORT,
         json=out / JSON,
         px_per_mm=min(MAX_PX_PER_MM, ZOOM_PIXELS / longest),
+        slants=slants,
     )
     write_rgb(r.zoom, _zoom_image(pg, r))
     write_text_atomic(r.report, _report(r, scale_note))
@@ -528,10 +651,18 @@ def _read(
         "scale": r.scale,
         "scales_found": r.scales_found,
         "lines": [asdict(ln) for ln in r.lines],
+        "slants": [{**asdict(ln), "length": ln.length, "angle": ln.angle} for ln in r.slants],
         "words": [asdict(w) for w in r.words],
         "messages": r.messages,
     }
     write_text_atomic(r.json, json.dumps(data, ensure_ascii=False, indent=1))
     r.files = [r.zoom, r.report, r.json]
-    log.info("%s %d ページ: 線 %d 本、文字 %d 個", r.path.name, r.page, len(lines), len(words))
+    log.info(
+        "%s %d ページ: 線 %d 本（斜め %d 本）、文字 %d 個",
+        r.path.name,
+        r.page,
+        len(lines) + len(slants),
+        len(slants),
+        len(words),
+    )
     return r

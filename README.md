@@ -144,7 +144,8 @@ massing-render compare ~/massing-render-work/white_office ~/massing-render-work/
   一覧の `folder:` が資料フォルダを指し、render はそこに書かない
 - `pdf 図面.pdf [--page] [--box x0,y0,x1,y1] [--scale] [--rotate] [--out]`: 範囲は図面の向きの紙の mm（左下が原点、y が上）。
   出力は既定で作業フォルダの `pdf/<ファイル名>_p<ページ>/` に、拡大画像 `zoom.png`・表 `pdf.md`・`pdf.json`。
-  縮尺はページ全体の文字から探し、2つ以上あれば決めずに `--scale` を求める
+  縮尺はページ全体の文字から探し、2つ以上あれば決めずに `--scale` を求める。縦横の線（H・V）のほかに、斜めの線（D。敷地の斜めの辺など）を端の座標・長さ・角度で出す。
+  曲線（円・円弧）は線にしない
 - 終わりの番号: 0 = NG なし（render は書き出せた）、1 = NG あり（checkback は書き込みが1つも取れない）、2 = 入力が壊れている・出力先が使えない・Blender が動かない
 - 出力は作業フォルダ（環境変数 `MASSING_RENDER_WORKDIR`、既定 `~/massing-render-work`）の `<物件の名前>/` に書く。
   `--out` でも指定できる。リポジトリの中と資料フォルダの中には書かない
