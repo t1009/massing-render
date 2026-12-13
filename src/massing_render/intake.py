@@ -462,7 +462,8 @@ def intake(folder: Path, out: Path, name: str) -> IntakeResult:
         m = ID_RE.match(path.stem)
         doc_id = m.group(1).upper() if m else None
         ext = path.suffix.lower()
-        pages, scales, text = 0, {}, ""
+        pages, text = 0, ""
+        scales: dict[int, list[int]] = {}
         prev = known.get(rel.casefold())
         if ext == ".pdf":
             text, pages, scales = _pdf_text(path, messages)
@@ -516,10 +517,10 @@ def intake(folder: Path, out: Path, name: str) -> IntakeResult:
         entries.append(entry)
 
     present = {e.file.casefold() for e in entries}
-    for key, d in known.items():
+    for key, listed in known.items():
         if key and key not in present:
             messages.append(
-                f"{d.id}（{d.file}）は資料フォルダにありません。一覧の行は消していません"
+                f"{listed.id}（{listed.file}）は資料フォルダにありません。一覧の行は消していません"
             )
 
     added = _write_index(index_path, folder, new, work, messages)

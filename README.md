@@ -230,6 +230,7 @@ spec の名前は例なので、次のように決めた。
 pytest                 # Blender なしのテスト（GitHub Actions でも回す）
 pytest -m blender      # Blender を使うテスト（Blender が入った PC で回す。1分ほど）
 ruff check . && ruff format --check .
+mypy                   # 型チェック（src。CI でも回す）
 ```
 
 面積・建ぺい率・容積率は、手で計算した正解表で確かめる。コードの出力を正解にしない。

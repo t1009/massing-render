@@ -93,7 +93,7 @@ def oriented_box(origin: Vec3, u: Vec3, v: Vec3, w: Vec3) -> Mesh:
         _add(o, v),
     ]
     verts = corners + [_add(c, w) for c in corners]
-    faces = [
+    faces: list[tuple[int, ...]] = [
         (3, 2, 1, 0),
         (4, 5, 6, 7),
         (0, 1, 5, 4),
@@ -151,7 +151,7 @@ def signed_volume(mesh: Mesh) -> float:
 
 def is_closed(mesh: Mesh) -> bool:
     """どの辺も、向きの違う2つの面でちょうど1回ずつ使われていれば True。"""
-    directed = Counter()
+    directed: Counter[tuple[int, int]] = Counter()
     for f in mesh.faces:
         for k in range(len(f)):
             directed[(f[k], f[(k + 1) % len(f)])] += 1

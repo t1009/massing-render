@@ -41,7 +41,13 @@ from massing_render.render.outputs import (
     remove_stale,
     write_manifest,
 )
-from massing_render.render.runner import ENV_BLENDER, BlenderError, find_blender, run_blender
+from massing_render.render.runner import (
+    ENV_BLENDER,
+    BlenderError,
+    RenderOutput,
+    find_blender,
+    run_blender,
+)
 from massing_render.scene.assets import attach_assets, wanted_assets
 from massing_render.scene.build import build_scene, write_scene
 from massing_render.workdir import ENV_WORKDIR, OutputDirError, output_dir
@@ -248,7 +254,7 @@ def _preview(scene: dict) -> None:
         c["resolution"] = [PREVIEW_WIDTH, max(1, round(PREVIEW_WIDTH * h / w))]
 
 
-def _blender_render(scene_path: Path, out: Path):
+def _blender_render(scene_path: Path, out: Path) -> RenderOutput:
     blender = find_blender()
     if blender is None:
         raise BlenderError(
@@ -424,9 +430,9 @@ def cmd_intake(args: argparse.Namespace) -> int:
         print(e, file=sys.stderr)
         return EXIT_INPUT
     print(f"intake: 資料 {len(r.entries)} 件（一覧に足した {r.added} 件）")
-    for e in r.entries:
-        pages = f"、{e.pages} ページ" if e.pages else ""
-        print(f"  {e.id}  {e.title}（{e.kind}・{e.use}{pages}）  {e.file}")
+    for entry in r.entries:
+        pages = f"、{entry.pages} ページ" if entry.pages else ""
+        print(f"  {entry.id}  {entry.title}（{entry.kind}・{entry.use}{pages}）  {entry.file}")
     print(f"資料一覧: {out / 'documents.yaml'}（正本。読んだら read を true に）")
     print(f"報告: {out / 'intake' / 'report.md'}")
     for m in r.messages:
@@ -440,7 +446,10 @@ def cmd_pdf(args: argparse.Namespace) -> int:
     from massing_render.pdf.read import PdfReadError, read_pdf
 
     try:
-        box = _numbers(args.box, 4, "--box") if args.box else None
+        box = None
+        if args.box:
+            x0, y0, x1, y1 = _numbers(args.box, 4, "--box")
+            box = (x0, y0, x1, y1)
         scale = parse_scale(args.scale) if args.scale else None
         r = read_pdf(args.file, args.page, box=box, scale=scale, rotate=args.rotate, out=args.out)
     except (PdfReadError, ValueError, OSError) as e:
@@ -461,11 +470,11 @@ def cmd_pdf(args: argparse.Namespace) -> int:
         print(f"  {ln.no} {where}{extra}")
     if len(r.lines) > 30:
         print(f"  ほか {len(r.lines) - 30} 本は表に")
-    for ln in r.slants[:10]:
-        ends = f"({ln.x0:.2f}, {ln.y0:.2f})〜({ln.x1:.2f}, {ln.y1:.2f}) mm"
-        size = f"長さ {ln.length_m(r.scale):.3f} m" if r.scale else f"長さ {ln.length:.2f} mm"
-        extra = "、破線" if ln.dashed else ""
-        print(f"  {ln.no} {ends}、{size}、角度 {ln.angle:.2f} 度{extra}")
+    for sl in r.slants[:10]:
+        ends = f"({sl.x0:.2f}, {sl.y0:.2f})〜({sl.x1:.2f}, {sl.y1:.2f}) mm"
+        size = f"長さ {sl.length_m(r.scale):.3f} m" if r.scale else f"長さ {sl.length:.2f} mm"
+        extra = "、破線" if sl.dashed else ""
+        print(f"  {sl.no} {ends}、{size}、角度 {sl.angle:.2f} 度{extra}")
     if len(r.slants) > 10:
         print(f"  ほか斜めの線 {len(r.slants) - 10} 本は表に")
     print(f"表: {r.report}")

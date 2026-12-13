@@ -257,11 +257,13 @@ def emissive_copy(base, obj_name: str, emission: dict | None, gradient: dict | N
     nt = mat.node_tree
     bsdf = next(n for n in nt.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled")
     spec = emission or gradient
+    if spec is None:
+        raise ValueError(f"{obj_name}: 光の強さ（emission か gradient）がありません")
     _input(bsdf, "Emission Color", "Emission").default_value = [*spec["color"], 1.0]
     strength = _input(bsdf, "Emission Strength")
     if emission:
         strength.default_value = emission["strength"]
-    else:
+    elif gradient:
         tc = nt.nodes.new("ShaderNodeTexCoord")
         sep = nt.nodes.new("ShaderNodeSeparateXYZ")
         nt.links.new(_output(tc, "Object"), sep.inputs[0])

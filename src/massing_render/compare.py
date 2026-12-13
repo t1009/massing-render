@@ -104,9 +104,18 @@ def _write_marker(out: Path, made: list[str], kept: list[str]) -> None:
     )
 
 
-def _run(
-    out: Path, jobs: list[tuple[str, Callable[[], tuple[np.ndarray, tuple[str, str]]]]]
-) -> CompareResult:
+#: 並べ図の仕事: 書くファイルの名前と、(並べ図, 見出し) を作る関数
+Job = tuple[str, Callable[[], tuple[np.ndarray, tuple[str, str]]]]
+
+
+def _pair(
+    before: Path, after: Path, titles: tuple[str, str]
+) -> Callable[[], tuple[np.ndarray, tuple[str, str]]]:
+    """2枚の絵を読んで左右に並べる関数（ループの中で、そのときの絵を確実につかむ）。"""
+    return lambda: (side_by_side(read_rgb(before), read_rgb(after), titles), titles)
+
+
+def _run(out: Path, jobs: list[Job]) -> CompareResult:
     """並べ図を作り、前に作って今回作らないものを片付ける。途中で失敗したら印を書いて例外を通す。"""
     out.mkdir(parents=True, exist_ok=True)
     prev = _read_marker(out)
@@ -166,7 +175,7 @@ def compare_folders(before: Path, after: Path, out: Path) -> CompareResult:
     if only_after:
         notes.append(f"今の版にしかないカメラは並べません: {', '.join(only_after)}")
 
-    jobs = []
+    jobs: list[Job] = []
     for key in sorted(a.keys() & b.keys()):
         pa, pb = a[key], b[key]
         cam = pb.stem
@@ -174,7 +183,7 @@ def compare_folders(before: Path, after: Path, out: Path) -> CompareResult:
         jobs.append(
             (
                 f"{cam}_compare.png",
-                lambda pa=pa, pb=pb, t=titles: (side_by_side(read_rgb(pa), read_rgb(pb), t), t),
+                _pair(pa, pb, titles),
             )
         )
         na, nb = pa.with_name(f"{pa.stem}_named.png"), pb.with_name(f"{pb.stem}_named.png")
@@ -187,7 +196,7 @@ def compare_folders(before: Path, after: Path, out: Path) -> CompareResult:
             jobs.append(
                 (
                     f"{cam}_named_compare.png",
-                    lambda la=la, lb=lb, t=t: (side_by_side(read_rgb(la), read_rgb(lb), t), t),
+                    _pair(la, lb, t),
                 )
             )
     if not jobs:
@@ -209,6 +218,4 @@ def compare_images(before: Path, after: Path, out: Path) -> CompareResult:
     _check_out(out, forbidden)
     titles = (f"前: {before.name}", f"今: {after.name}")
     name = f"{after.stem}_vs_{before.stem}.png"
-    return _run(
-        out, [(name, lambda: (side_by_side(read_rgb(before), read_rgb(after), titles), titles))]
-    )
+    return _run(out, [(name, _pair(before, after, titles))])

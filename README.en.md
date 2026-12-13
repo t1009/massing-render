@@ -89,6 +89,7 @@ or the document folder.
 ```sh
 pytest              # without Blender; runs on GitHub Actions (Ubuntu and Windows, Python 3.12 and 3.13)
 pytest -m blender   # with Blender; run on the author's PC
+mypy                # type check of src (also on CI)
 ```
 
 ## Libraries and assets

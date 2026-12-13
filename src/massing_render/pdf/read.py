@@ -20,6 +20,7 @@ import json
 import logging
 import math
 import re
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -205,11 +206,16 @@ def _dash_runs(pieces: list[Segment]) -> list[Segment]:
     return out
 
 
+def _cluster[T](items: list[T], key: Callable[[T], float], tolerance: float) -> list[list[T]]:
+    """値の近いものをまとめる（pdfplumber の cluster_objects。型の宣言が辞書向けなので、ここで包む）。"""
+    return cluster_objects(items, key, tolerance)  # type: ignore[type-var]
+
+
 def _merge(segs: list[Segment]) -> list[Segment]:
     merged: list[Segment] = []
     for orient in ("h", "v"):
         same = [s for s in segs if s.orient == orient]
-        for group in cluster_objects(same, lambda s: s.pos, SAME_POS):
+        for group in _cluster(same, lambda s: s.pos, SAME_POS):
             pos = float(np.mean([s.pos for s in group]))
             for s in group:
                 s.pos = pos
@@ -232,11 +238,15 @@ def _merge_slants(slants: list[Slant]) -> list[Slant]:
     merged: list[Slant] = []
     for dashed in (False, True):
         same = [s for s in slants if s.dashed == dashed]
-        for by_angle in cluster_objects(same, _angle, 0.1):
+        for by_angle in _cluster(same, _angle, 0.1):
             t = math.radians(float(np.mean([_angle(s) for s in by_angle])))
             u = (math.cos(t), math.sin(t))
             offset = {id(s): -s.x0 * u[1] + s.y0 * u[0] for s in by_angle}
-            for line in cluster_objects(by_angle, lambda s, o=offset: o[id(s)], SAME_POS):
+
+            def by_offset(s: Slant, o: dict[int, float] = offset) -> float:
+                return o[id(s)]
+
+            for line in _cluster(by_angle, by_offset, SAME_POS):
                 merged += _join_along(line, u, dashed)
     return merged
 
@@ -264,7 +274,7 @@ def _join_along(line: list[Slant], u: tuple[float, float], dashed: bool) -> list
     return out
 
 
-def _slant(ends, dashed: bool) -> Slant:
+def _slant(ends: Sequence[tuple[float, float]], dashed: bool) -> Slant:
     (x0, y0), (x1, y1) = sorted(ends)
     return Slant(x0, y0, x1, y1, dashed)
 
@@ -276,7 +286,7 @@ def _clip_slants(slants: list[Slant], box: tuple[float, float, float, float]) ->
     for s in slants:
         part = LineString([(s.x0, s.y0), (s.x1, s.y1)]).intersection(area)
         if isinstance(part, LineString) and part.length > 1e-6:
-            out.append(_slant(list(part.coords), s.dashed))
+            out.append(_slant([(float(p[0]), float(p[1])) for p in part.coords], s.dashed))
     return out
 
 
@@ -294,7 +304,7 @@ def _clip(segs: list[Segment], box: tuple[float, float, float, float]) -> list[S
 
 
 def _frame_of(
-    s: Segment, words: list[Word], rects: list[tuple[float, float, float, float]] = ()
+    s: Segment, words: list[Word], rects: Sequence[tuple[float, float, float, float]] = ()
 ) -> str | None:
     """線が文字を囲む枠の線らしければ、その文字。
 
@@ -328,7 +338,7 @@ def _text_height(w: Word) -> float:
 
 
 def _frame_by_rect(
-    s: Segment, words: list[Word], rects: list[tuple[float, float, float, float]]
+    s: Segment, words: list[Word], rects: Sequence[tuple[float, float, float, float]]
 ) -> str | None:
     best: tuple[float, str] | None = None
     for rx0, ry0, rx1, ry1 in rects:
@@ -413,10 +423,10 @@ def _zoom_image(page: Page, r: PdfResult) -> np.ndarray:
         px, py = r.to_pixel(mid, ln.pos) if ln.orient == "h" else r.to_pixel(ln.pos, mid)
         color = (150, 150, 150) if ln.frame_of else (200, 0, 160) if ln.dashed else (0, 90, 220)
         cv2.putText(img, ln.no, (px + 3, py - 3), font, 0.5, color, 1, cv2.LINE_AA)
-    for ln in r.slants:
-        px, py = r.to_pixel((ln.x0 + ln.x1) / 2, (ln.y0 + ln.y1) / 2)
-        color = (200, 0, 160) if ln.dashed else (0, 90, 220)
-        cv2.putText(img, ln.no, (px + 3, py - 3), font, 0.5, color, 1, cv2.LINE_AA)
+    for sl in r.slants:
+        px, py = r.to_pixel((sl.x0 + sl.x1) / 2, (sl.y0 + sl.y1) / 2)
+        color = (200, 0, 160) if sl.dashed else (0, 90, 220)
+        cv2.putText(img, sl.no, (px + 3, py - 3), font, 0.5, color, 1, cv2.LINE_AA)
     return img
 
 
@@ -471,15 +481,15 @@ def _report(r: PdfResult, scale_note: str) -> str:
         head += " 種類 |"
         rule += " --- |"
         lines += ["", "## 斜めの線", "", "角度は x の向きから左回り。", "", head, rule]
-        for ln in r.slants:
+        for sl in r.slants:
             row = (
-                f"| {ln.no} | {ln.x0:.2f} | {ln.y0:.2f} | {ln.x1:.2f} | {ln.y1:.2f} |"
-                f" {ln.length:.2f} | {ln.angle:.2f} |"
+                f"| {sl.no} | {sl.x0:.2f} | {sl.y0:.2f} | {sl.x1:.2f} | {sl.y1:.2f} |"
+                f" {sl.length:.2f} | {sl.angle:.2f} |"
             )
             if s:
-                row += "".join(f" {v * s / 1000:.3f} |" for v in (ln.x0, ln.y0, ln.x1, ln.y1))
-                row += f" {ln.length_m(s):.3f} |"
-            row += f" {ln.kind()} |"
+                row += "".join(f" {v * s / 1000:.3f} |" for v in (sl.x0, sl.y0, sl.x1, sl.y1))
+                row += f" {sl.length_m(s):.3f} |"
+            row += f" {sl.kind()} |"
             lines.append(row)
     head = "| 文字 | x [mm] | y [mm] |" + (" x [m] | y [m] |" if s else "") + " 数 |"
     rule = "| --- | ---: | ---: |" + (" ---: | ---: |" if s else "") + " ---: |"

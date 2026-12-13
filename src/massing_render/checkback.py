@@ -182,12 +182,16 @@ class _Box:
 
 @dataclass
 class _Fit:
+    """合わせの結果。作るのは _measure だけ（合わせた絵と、写っている所が必ずある）。"""
+
     method: str
     matrix: np.ndarray
-    score: float = 1.0
-    cover: float = 0.0
-    warped: np.ndarray | None = field(default=None, repr=False)
-    covered: np.ndarray | None = field(default=None, repr=False)
+    warped: np.ndarray = field(repr=False)
+    covered: np.ndarray = field(repr=False)
+    #: 元の絵のうち、書き込みの画像が写っている所の割合
+    cover: float
+    #: 写っている所のうち、合わせの差がある画素の割合
+    score: float
 
     @property
     def rank(self) -> float:
@@ -208,19 +212,22 @@ def _differs(warped: np.ndarray, box: _Box) -> np.ndarray:
     return box.outside(_lab(warped), 1.0) > ALIGN_DIFF
 
 
-def _measure(fit: _Fit, img: np.ndarray, box: _Box) -> _Fit:
+def _measure(method: str, m: np.ndarray, img: np.ndarray, box: _Box) -> _Fit:
+    """行列 m で書き込みの画像を元の絵に合わせ、写っている所と合わせの差を測る。"""
     h, w = box.lo.shape[:2]
-    fit.warped, fit.covered = _warp(img, fit.matrix, (w, h))
-    n = int(fit.covered.sum())
-    fit.cover = n / (w * h)
-    fit.score = float((_differs(fit.warped, box) & fit.covered).sum() / n) if n else 1.0
-    return fit
+    warped, covered = _warp(img, m, (w, h))
+    n = int(covered.sum())
+    score = float((_differs(warped, box) & covered).sum() / n) if n else 1.0
+    return _Fit(method, m, warped, covered, n / (w * h), score)
 
 
 def _white_trim(img: np.ndarray) -> tuple[int, int, int, int] | None:
     """白い余白を除いた範囲 (x, y, 幅, 高さ)。"""
     pts = cv2.findNonZero((img.min(axis=2) < WHITE).astype(np.uint8))
-    return None if pts is None else cv2.boundingRect(pts)
+    if pts is None:
+        return None
+    x, y, w, h = cv2.boundingRect(pts)
+    return x, y, w, h
 
 
 def _stretch(img: np.ndarray, box: _Box) -> _Fit | None:
@@ -236,7 +243,7 @@ def _stretch(img: np.ndarray, box: _Box) -> _Fit | None:
             continue
         sx, sy = w / rw, h / rh
         m = np.array([[sx, 0, -x * sx], [0, sy, -y * sy]], np.float64)
-        fit = _measure(_Fit("伸ばし", m), img, box)
+        fit = _measure("伸ばし", m, img, box)
         if best is None or fit.score < best.score:
             best = fit
     return best
@@ -248,7 +255,7 @@ def _gray(img: np.ndarray) -> np.ndarray:
 
 def _features(img: np.ndarray, ref: np.ndarray, box: _Box) -> _Fit | None:
     """特徴点で、回転・等倍の拡大縮小・平行移動だけの合わせ（射影変換は使わない）。"""
-    sift = cv2.SIFT_create()
+    sift = cv2.SIFT.create()
     ka, da = sift.detectAndCompute(_gray(img), None)
     kr, dr = sift.detectAndCompute(_gray(ref), None)
     if da is None or dr is None or len(ka) < MIN_INLIERS or len(kr) < MIN_INLIERS:
@@ -257,8 +264,8 @@ def _features(img: np.ndarray, ref: np.ndarray, box: _Box) -> _Fit | None:
     good = [p[0] for p in pairs if len(p) == 2 and p[0].distance < 0.75 * p[1].distance]
     if len(good) < MIN_INLIERS:
         return None
-    src = np.float32([ka[g.queryIdx].pt for g in good])
-    dst = np.float32([kr[g.trainIdx].pt for g in good])
+    src = np.array([ka[g.queryIdx].pt for g in good], np.float32)
+    dst = np.array([kr[g.trainIdx].pt for g in good], np.float32)
     m, inliers = cv2.estimateAffinePartial2D(
         src, dst, method=cv2.RANSAC, ransacReprojThreshold=3.0, maxIters=5000, confidence=0.995
     )
@@ -267,7 +274,7 @@ def _features(img: np.ndarray, ref: np.ndarray, box: _Box) -> _Fit | None:
     scale = math.hypot(m[0, 0], m[1, 0])
     if not 0.05 < scale < 20:
         return None
-    return _measure(_Fit("特徴点", m), img, box)
+    return _measure("特徴点", m, img, box)
 
 
 def _align(img: np.ndarray, ref: np.ndarray, box: _Box) -> _Fit | None:
@@ -483,7 +490,7 @@ def _notes(
         inside = _inside(stroke) & ~stroke
         enclosed = int(inside.sum()) >= ENCLOSED_RATIO * int(stroke.sum())
         note = Note(no, "囲み" if enclosed else "線", box, None, position=_position(box, w, h))
-        if idx is not None and parts is not None:
+        if idx is not None and parts is not None and visible is not None:
             found = []
             if enclosed:
                 counts = _part_counts(idx, inside)
@@ -650,10 +657,10 @@ def _write(out: Path, result: CheckbackResult, image: Path, aligned: np.ndarray)
         kept = [n for n in old if n not in made and (out / n).is_file()]
         _save_marker(out, made + kept, prev.get("table"))
         raise
-    for n in old:
-        if fold(n) not in {fold(m) for m in made} and (out / n).is_file():
-            (out / n).unlink()
-            log.info("前に書いて今回書かない %s を片付けました", n)
+    for name in old:
+        if fold(name) not in {fold(m) for m in made} and (out / name).is_file():
+            (out / name).unlink()
+            log.info("前に書いて今回書かない %s を片付けました", name)
     _save_marker(out, made, _digest(table))
 
 

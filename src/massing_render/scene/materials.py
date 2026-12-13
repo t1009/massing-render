@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from typing import Any
 
 from massing_render.config.model import Config
 
@@ -43,7 +44,7 @@ class MaterialSpec:
         return d
 
 
-def _m(hex_color: str, **kw) -> MaterialSpec:
+def _m(hex_color: str, **kw: Any) -> MaterialSpec:
     return MaterialSpec(color=srgb_to_linear(hex_color), **kw)
 
 

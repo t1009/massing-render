@@ -14,3 +14,4 @@
 | [0008](0008-stage3a-named-and-cleanup.md) | 段階3a: 名前つきパースと出力フォルダの片付け |
 | [0009](0009-stage3b-compare-checkback.md) | 段階3b: compare・checkback と、画像処理を OpenCV・NumPy に |
 | [0010](0010-stage4a-intake-pdf.md) | 段階4a: intake・pdf と PDF の部品（pdfplumber・pypdfium2）、ページの向き |
+| [0011](0011-mypy.md) | 型チェック（mypy）の厳しさと外すもの |

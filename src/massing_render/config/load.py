@@ -76,7 +76,14 @@ _Loader.yaml_implicit_resolvers = {
 _Loader.add_implicit_resolver(
     _BOOL_TAG, re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"), list("tTfF")
 )
-_Loader.add_constructor("tag:yaml.org,2002:map", _Loader.construct_yaml_map)
+
+
+def _construct_map(loader: _Loader, node: yaml.MappingNode) -> Any:
+    """マップを作る（同じキーの確かめは _Loader.construct_mapping の中）。"""
+    return loader.construct_yaml_map(node)
+
+
+_Loader.add_constructor("tag:yaml.org,2002:map", _construct_map)
 
 
 def _read_yaml(path: Path) -> tuple[Any, Node | None]:

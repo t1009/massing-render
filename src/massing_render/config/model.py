@@ -529,7 +529,7 @@ class Config(_Base):
                     f"'{roof.on}' の天端 {top:g} m より低いです"
                 )
             if roof.on == "body":
-                outline: list[Point] | None = self.building.outline.value
+                outline: list[Point] = self.building.outline.value
             elif (v := self.volume(roof.on)) is not None:
                 try:
                     outline = self.volume_outline(v)

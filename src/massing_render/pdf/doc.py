@@ -291,7 +291,9 @@ def _is_dashed(dash: Any) -> bool:
     if not dash:
         return False
     pattern = dash[0] if isinstance(dash, (list, tuple)) and dash else None
-    return bool(pattern) and any(float(v) > 0 for v in pattern)
+    if not pattern:
+        return False
+    return any(float(v) > 0 for v in pattern)
 
 
 # --- 縮尺 ------------------------------------------------------------------------------------
