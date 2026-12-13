@@ -211,3 +211,17 @@ def test_数は小数6桁に丸める(base_config):
     scene = _scene(base_config)
     zs = {v[2] for v in _objects(scene)["body"]["vertices"]}
     assert 6.123457 in zs
+
+
+def test_BUG002回帰_夜の看板は材料の色で光る(base_config):
+    # 赤い看板が夜に白く光り、看板の色が消えていた
+    cfg = _full(base_config)
+    cfg["light"]["mode"] = "night"
+    cfg.setdefault("materials", {})["red_sign"] = {"color": "#B3261E"}
+    for f in cfg["building"]["facades"]:
+        if f["kind"] == "sign":
+            f["material"] = "red_sign"
+    scene = _scene(cfg)
+    sign = _objects(scene)["body_sign1"]
+    red = scene["materials"]["red_sign"]["color"]
+    assert sign["emission"]["color"] == pytest.approx(red)

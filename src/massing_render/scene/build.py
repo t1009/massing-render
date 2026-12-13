@@ -71,8 +71,13 @@ def _camera(c: CameraSpec) -> dict[str, Any]:
     }
 
 
-def _object(p: Part, material: str, emission: dict[str, Any] | None) -> dict[str, Any]:
-    emission = emission or {}
+def _object(
+    p: Part, material: str, spec: MaterialSpec, emission: dict[str, Any] | None
+) -> dict[str, Any]:
+    emission = dict(emission or {})
+    if emission.get("emission") and emission["emission"]["color"] is None:
+        # 色の決まっていない光（看板）は、材料の色で光る
+        emission["emission"] = {**emission["emission"], "color": spec.color}
     return {
         "name": p.name,
         "part": p.part,
@@ -117,7 +122,9 @@ def build_scene(cfg: Config) -> dict[str, Any]:
                 materials[name] = users[name]
             else:
                 materials[name] = DEFAULT_MATERIALS[name]
-        objects.append(_object(p, name, None if white else lighting.emissions.get(p.name)))
+        objects.append(
+            _object(p, name, materials[name], None if white else lighting.emissions.get(p.name))
+        )
 
     scene = {
         "schema": SCENE_SCHEMA,

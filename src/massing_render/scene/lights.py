@@ -147,9 +147,8 @@ def _night(cfg: Config, parts: list[Part], streetlights: list[Vec3], out: Lighti
                 }
             }
         elif p.role in ("sign", "sign_board"):
-            out.emissions[p.name] = {
-                "emission": {"strength": SIGN_EMISSION, "color": (1.0, 1.0, 1.0)}
-            }
+            # 色は材料の色（None）。白で光らせると看板の色が消える（BUG-002）
+            out.emissions[p.name] = {"emission": {"strength": SIGN_EMISSION, "color": None}}
         elif p.role == "streetlight":
             out.emissions[p.name] = {"emission": {"strength": SIGN_EMISSION, "color": warm}}
 
