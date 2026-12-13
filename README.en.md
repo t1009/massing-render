@@ -51,9 +51,10 @@ The rules that mattered most:
 - **Stage by stage.** Propose the overall design first and get it approved. After each stage: tests pass, commit, report, stop.
 - **Tests first, with independent answers.** Areas and ratios are checked against hand-calculated tables, never against the code's own output.
 - **Reproduce the accident before preventing it.** For example, re-rendering into the same folder must never leave a stale image under a new name or delete the last good render; each case has a test written first.
-- **A bug gets a failing test first,** named with its bug ID, and an entry in the [bug ledger](AGENTS.md#バグ台帳) (6 so far).
+- **A bug gets a failing test first,** named with its bug ID, and an entry in the [bug ledger](AGENTS.md#バグ台帳) (16 so far).
   BUG-004 is a good example: the PDF reader and the sample-drawing generator made the same kind of wrong assumption about rotated pages,
   the two errors cancelled out, and the numbers were right while the zoomed image showed the wrong place. It was caught by looking at the image.
+- **Review before publishing.** A separate agent that had not written the code read it before release. Its 13 findings (BUG-007 to BUG-016, plus output paths, speed and error wording) were each fixed test-first.
 - **Write down decisions.** [ADRs](docs/adr/) for design decisions, and [docs/thresholds.md](docs/thresholds.md) for every magic number,
   saying whether it was measured or just chosen.
 - **Only say "it works" for what was actually run.** Blender code is verified on a machine with Blender; CI runs the rest.
