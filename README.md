@@ -4,7 +4,7 @@
 
 業務で感じた課題をもとに、自分で書いた仕様書（[docs/spec.md](docs/spec.md)）から一から個人で作ったもの。見本の物件はすべて架空。
 
-> 作成中。いまは段階3（名前つきパース・出力フォルダの片付け・compare・checkback）まで。進め方と決まりは [AGENTS.md](AGENTS.md)。
+> 作成中。いまは段階4a（資料一覧の intake、図面から寸法を読む pdf）まで。進め方と決まりは [AGENTS.md](AGENTS.md)。
 
 | 目の高さ（ロードサイドの店舗） | 鳥瞰（ロードサイドの店舗） |
 | --- | --- |
@@ -39,6 +39,35 @@ checkback が書いた表（`checkback.md`。「指摘」「どうする」は�
 
 ![前の版と直した版](docs/images/white_office_aerial_sw_compare.jpg)
 
+### 図面から寸法を読む（intake と pdf）
+
+見本の資料フォルダ（[make_documents.py](examples/white_office/make_documents.py) が `site.yaml` の値から作る架空の図面 PDF など）を
+`massing-render intake` で一覧にし、`massing-render pdf` で南立面図の範囲を拡大して、線の位置をメートルで出す。
+南立面図は縦の紙に `/Rotate 90` で描いた PDF（CAD の書き出しでよくある形）で、表示の向きに起こして読む。
+青は実線、灰色は文字の枠かもしれない線（RFL などの記号の枠を、屋上の高さと読み違えないように印を付ける）。
+
+![南立面図の拡大画像](docs/images/white_office_A-21_zoom.jpg)
+
+`pdf.md` から（縮尺 1/200 は図面の文字から。GL は H22 の 14.000 m）:
+
+| 番号 | 位置 [m] | GL から | 注 |
+| --- | ---: | ---: | --- |
+| H3 | 37.500 | 23.5 m（塔屋のパラペット天端） |  |
+| H6 | 34.600 | 20.6 m（パラペット天端） |  |
+| H7 | 34.400 |  | 文字「RFL」の枠の線かもしれない |
+| H10 | 33.500 | 19.5 m（RFL） |  |
+
+intake の報告（`intake/report.md`）から:
+
+| id | 題 | 種類 | 使い道 | 縮尺 |
+| --- | --- | --- | --- | --- |
+| A-21 | 南立面図 1/200 | drawing | shape | p1: 1/200 |
+| A-31 | 断面図 | drawing | shape | p1: 1/50・1/200（注記の別の縮尺。題に縮尺を付けず、注意を出す） |
+| R-11 | 登記事項（土地）全部事項の写し | registry | shape | p1: なし |
+| M-11 | 打合せ記録 2026-12-02（基本計画） | minutes | presentation |  |
+
+突き合わせの候補も出す（高さ: A-21・A-22・A-31、敷地: A-11・B-11・R-11）。
+
 ## このリポジトリで見せること
 
 | 見せること | どこを見ればよいか |
@@ -54,6 +83,8 @@ checkback が書いた表（`checkback.md`。「指摘」「どうする」は�
 | 同じフォルダへの書き出し直しで起きる事故（古い絵が新しい名前で読まれる・本番の絵が消える）を、1つずつ再現するテストで防ぐ | [render/outputs.py](src/massing_render/render/outputs.py)、[tests/test_outputs.py](tests/test_outputs.py) |
 | 部品ごとの色分けで名前を引く。色の戻りを、正しい設定と欠けた設定の両方で書き出して測る | [render/ids.py](src/massing_render/render/ids.py)、[render/named.py](src/massing_render/render/named.py)、[tests/test_blender.py](tests/test_blender.py) |
 | 手書きの指摘を、縮小・JPEG・余白・画面の写しでも取り出し、下の部品を引く。位置合わせは OpenCV（SIFT と回転・等倍の拡大縮小・平行移動だけの合わせ）、事故（ぼやけを拾う・文字が割れる・端が消える・別の版や切れた絵で黙って間違える）を1つずつテストで再現 | [checkback.py](src/massing_render/checkback.py)、[tests/test_checkback.py](tests/test_checkback.py)、[ADR 0009](docs/adr/0009-stage3b-compare-checkback.md) |
+| 図面 PDF から寸法を線の座標で読む。回ったページ・横倒しの図面・縮尺が2つ・文字の枠・分かれた破線を、1つずつテストで再現。見本の図面の高さを手計算と比べる | [pdf/doc.py](src/massing_render/pdf/doc.py)、[pdf/read.py](src/massing_render/pdf/read.py)、[tests/test_pdf.py](tests/test_pdf.py)、[tests/test_examples_documents.py](tests/test_examples_documents.py)、[ADR 0010](docs/adr/0010-stage4a-intake-pdf.md) |
+| 資料フォルダから一覧（正本）を作り、人が直した一覧を読み直しで消さない | [intake.py](src/massing_render/intake.py)、[tests/test_intake.py](tests/test_intake.py) |
 | 前の版と並べる。作り直すときに、前に作った並べ図だけを片付け、資料フォルダには書かない | [compare.py](src/massing_render/compare.py)、[tests/test_compare.py](tests/test_compare.py) |
 | 素材を初回だけ取ってきて取り置く。通信がなくても書き出せ、使った素材と作者をレポートに出す | [assets/polyhaven.py](src/massing_render/assets/polyhaven.py)、[assets/hdr.py](src/massing_render/assets/hdr.py) |
 | 設計の判断を短く記録する | [docs/adr/](docs/adr/) |
@@ -83,6 +114,10 @@ massing-render doctor                                         # この PC で動
 massing-render render examples/roadside_store/site.yaml --preview   # 下見（横 640 画素・数秒）
 massing-render render examples/roadside_store/site.yaml             # 書き出し
 
+# 資料から値を取る
+massing-render intake 資料フォルダ --name white_office                  # 資料一覧・ページの絵・ひな形
+massing-render pdf 図面.pdf --box 60,50,300,200                         # 範囲を拡大し、線の位置をメートルで
+
 # 修正の往復
 massing-render checkback ~/massing-render-work/white_office 返ってきた画像.jpg   # 指摘を読む
 massing-render compare ~/massing-render-work/white_office ~/massing-render-work/white_office_v2   # 並べる
@@ -101,9 +136,15 @@ massing-render compare ~/massing-render-work/white_office ~/massing-render-work/
 - `doctor` は Python・部品・Blender・出力先・通信・素材の取り置きを確かめ、NG・注意・OK で出す
 - `checkback 書き出しフォルダ 書き込みの画像 [--camera] [--out]`: どのカメラの絵かは自動で決める（決められなければカメラ名と原因の候補を出して止める）。
   出力は既定で `<書き出しフォルダ>/checkback_<画像の名前>/` に、切り抜き `note_01.png`…・番号つきの絵 `numbered.png`・表 `checkback.md`。
-  表の「指摘」「どうする」は人が切り抜きを見て書く欄で、書き込んだ表は読み直しても上書きしない。PDF は段階4で読めるようにする
+  表の「指摘」「どうする」は人が切り抜きを見て書く欄で、書き込んだ表は読み直しても上書きしない。PDF は段階4b で読めるようにする
 - `compare 前 今 [--out]`: 書き出しフォルダどうし（カメラごと、名前つきどうしも）か、画像どうし（竣工写真や外注のパースと今の絵）を左右に並べる。
   既定の出力先は今の版の書き出しフォルダの中の `compare/`。書き出しフォルダ自身と資料フォルダには書かない
+- `intake 資料フォルダ [--name] [--out]`: 出力は `<作業フォルダ>/<名前>/` に、資料一覧 `documents.yaml`（正本。あれば足りない資料だけ足す）、
+  条件ファイルのひな形 `site.yaml`（あれば上書きせず `intake/site_template.yaml`）、`intake/` にページの絵・文字・報告 `report.md`。
+  一覧の `folder:` が資料フォルダを指し、render はそこに書かない
+- `pdf 図面.pdf [--page] [--box x0,y0,x1,y1] [--scale] [--rotate] [--out]`: 範囲は図面の向きの紙の mm（左下が原点、y が上）。
+  出力は既定で作業フォルダの `pdf/<ファイル名>_p<ページ>/` に、拡大画像 `zoom.png`・表 `pdf.md`・`pdf.json`。
+  縮尺はページ全体の文字から探し、2つ以上あれば決めずに `--scale` を求める
 - 終わりの番号: 0 = NG なし（render は書き出せた）、1 = NG あり（checkback は書き込みが1つも取れない）、2 = 入力が壊れている・出力先が使えない・Blender が動かない
 - 出力は作業フォルダ（環境変数 `MASSING_RENDER_WORKDIR`、既定 `~/massing-render-work`）の `<物件の名前>/` に書く。
   `--out` でも指定できる。リポジトリの中と資料フォルダの中には書かない
@@ -157,6 +198,8 @@ spec の名前は例なので、次のように決めた。
 | 素材集の質感の名前 | `asphalt`・`concrete`・`grass`・`plaster`（[ADR 0007](docs/adr/0007-stage2b-blender.md)）。板（wood）は縞になるので入れない |
 | 下見・通信しない指定 | `render --preview`・`render --offline` |
 | 並べ図 | `compare`。出力 `<カメラ>_compare.png`・`<カメラ>_named_compare.png`・`<今>_vs_<前>.png`、印 `compare_manifest.json` |
+| 資料一覧 | `intake`。一覧 `documents.yaml`（`folder:` で資料フォルダを指す）、ひな形 `site.yaml`、`intake/report.md`（[ADR 0010](docs/adr/0010-stage4a-intake-pdf.md)） |
+| 図面から寸法を読む | `pdf`。範囲 `--box`（mm）、出力 `zoom.png`・`pdf.md`・`pdf.json` |
 | 指摘の読み取り | `checkback`。出力先 `checkback_<画像の名前>/`、表 `checkback.md`、印 `checkback_manifest.json`（[ADR 0009](docs/adr/0009-stage3b-compare-checkback.md)） |
 
 ## テスト
@@ -178,13 +221,15 @@ ruff check . && ruff format --check .
 | 2b | 書き出し（Blender のスクリプト・素材と空・doctor） | できた |
 | 3a | 名前つきパース、出力フォルダの片付け | できた |
 | 3b | compare、checkback | できた |
-| 4 | 資料から値を取る（intake、pdf、overlay） | まだ |
+| 4a | 資料から値を取る（見本の図面、intake、pdf） | できた |
+| 4b | 重ね図（overlay）、checkback の PDF | まだ |
 | 5 | 周りの街並み（aerial、align） | まだ |
 | 6 | 任意（finish） | まだ |
 
 ## 使っている部品
 
-pydantic（条件ファイルの型）、PyYAML、shapely（面積・包含の計算）、NumPy・OpenCV（画像処理・位置合わせ）、Pillow（文字）。
+pydantic（条件ファイルの型）、PyYAML、shapely（面積・包含の計算）、NumPy・OpenCV（画像処理・位置合わせ）、Pillow（文字）、
+pdfplumber（PDF の文字と線）・pypdfium2（PDF を絵に）。見本とテストの PDF は reportlab（開発用）で作る。
 Blender は別に入れる（試した版は 5.3.1）。
 
 ## 素材の出典

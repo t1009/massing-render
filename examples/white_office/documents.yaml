@@ -1,4 +1,7 @@
 # 資料一覧（架空の物件）。基本計画の段階なので、色・素材の資料はまだない。
+# 資料は documents/ にある（make_documents.py で作る）。MAP-11（地図の写し）は、実在の地図の
+# 写しを見本に入れないため作っていない。実際の案件では出典（url・取得日）と一緒に置く。
+folder: documents
 documents:
   - {id: A-11, title: 配置図 1/200, kind: drawing, use: shape, read: true, file: drawings/A-11.pdf}
   - {id: A-21, title: 南立面図 1/200, kind: drawing, use: shape, read: true, file: drawings/A-21.pdf}
