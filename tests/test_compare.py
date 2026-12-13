@@ -147,6 +147,27 @@ def test_途中で失敗しても作った分と残した分を印に書く(tmp_
     assert not (out / "b_compare.png").exists()
 
 
+def test_BUG011回帰_画像どうしとフォルダどうしの並べ図が互いを消さない(tmp_path):
+    # 同じ compare/ に作ると、フォルダどうしの作り直しが画像どうしの並べ図を「前に作って今回作らない」として消した。
+    # 2枚目の写真と並べると、1枚目の写真との並べ図も消えた
+    before = _render_dir(tmp_path, "v1", ["eye", "aerial"])
+    after = _render_dir(tmp_path, "v2", ["eye", "aerial"])
+    out = default_out(after)
+    (tmp_path / "photos").mkdir()
+    _img(tmp_path / "photos" / "site.jpg", (90, 90, 90))
+    _img(tmp_path / "photos" / "site2.jpg", (60, 60, 60))
+    compare_images(tmp_path / "photos" / "site.jpg", after / "eye.png", out)
+    compare_images(tmp_path / "photos" / "site2.jpg", after / "eye.png", out)
+    assert (out / "eye_vs_site.png").is_file() and (out / "eye_vs_site2.png").is_file()
+    compare_folders(before, after, out)
+    (after / "aerial.png").unlink()  # 作り直しでカメラが減る
+    r = compare_folders(before, after, out)
+    assert sorted(p.name for p in out.iterdir()) == sorted(
+        [MARKER, "eye_compare.png", "eye_vs_site.png", "eye_vs_site2.png"]
+    )
+    assert any("aerial_compare.png" in n for n in r.notes)
+
+
 # --- コマンド -----------------------------------------------------------------------------
 
 

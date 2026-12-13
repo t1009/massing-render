@@ -90,17 +90,24 @@ def side_by_side(left: np.ndarray, right: np.ndarray, titles: tuple[str, str]) -
 # --- 印（前に作った並べ図の一覧） ------------------------------------------------------
 
 
-def _read_marker(out: Path) -> list[str]:
+def _read_marker(out: Path) -> tuple[list[str], list[str]]:
+    """印から (フォルダどうしの並べ図, 画像どうしの並べ図)。
+
+    フォルダどうしは1組のまとまり（made と、途中で失敗したときに残した kept）で、作り直すと入れ替わる。
+    画像どうしは1枚ずつ独立なので、作り直しでも片付けない（BUG-011）。
+    """
     try:
         data = json.loads((out / MARKER).read_text(encoding="utf-8"))
-        return [str(n) for n in [*data.get("made", []), *data.get("kept", [])]]
+        folders = [str(n) for n in [*data.get("made", []), *data.get("kept", [])]]
+        return folders, [str(n) for n in data.get("images", [])]
     except (OSError, ValueError, AttributeError):
-        return []
+        return [], []
 
 
-def _write_marker(out: Path, made: list[str], kept: list[str]) -> None:
+def _write_marker(out: Path, made: list[str], kept: list[str], images: list[str]) -> None:
     write_text_atomic(
-        out / MARKER, json.dumps({"made": made, "kept": kept}, ensure_ascii=False, indent=1)
+        out / MARKER,
+        json.dumps({"made": made, "kept": kept, "images": images}, ensure_ascii=False, indent=1),
     )
 
 
@@ -115,10 +122,14 @@ def _pair(
     return lambda: (side_by_side(read_rgb(before), read_rgb(after), titles), titles)
 
 
-def _run(out: Path, jobs: list[Job]) -> CompareResult:
-    """並べ図を作り、前に作って今回作らないものを片付ける。途中で失敗したら印を書いて例外を通す。"""
+def _run(out: Path, jobs: list[Job], *, folders: bool) -> CompareResult:
+    """並べ図を作る。途中で失敗したら印を書いて例外を通す。
+
+    フォルダどうし（folders=True）は、前のフォルダどうしの並べ図のうち今回作らないものを片付ける。
+    画像どうしは何も片付けず、印の images に足す。
+    """
     out.mkdir(parents=True, exist_ok=True)
-    prev = _read_marker(out)
+    prev, images = _read_marker(out)
     result = CompareResult()
     made: list[str] = []
     try:
@@ -129,16 +140,29 @@ def _run(out: Path, jobs: list[Job]) -> CompareResult:
             result.files.append(out / name)
             result.titles[name] = titles
     except BaseException:
-        kept = [n for n in prev if fold(n) not in {fold(m) for m in made} and (out / n).is_file()]
-        _write_marker(out, made, kept)
+        if folders:
+            done = {fold(m) for m in made}
+            kept = [n for n in prev if fold(n) not in done and (out / n).is_file()]
+            _write_marker(out, made, kept, images)
+        else:
+            _write_marker(out, prev, [], _add(images, made))
         raise
+    if not folders:
+        _write_marker(out, prev, [], _add(images, made))
+        return result
     now = {fold(m) for m in made}
     for n in prev:
         if fold(n) not in now and (out / n).is_file():
             (out / n).unlink()
             result.notes.append(f"前に作って今回作らない並べ図 {n} を片付けました")
-    _write_marker(out, made, [])
+    _write_marker(out, made, [], [n for n in images if fold(n) not in now])
     return result
+
+
+def _add(names: list[str], more: list[str]) -> list[str]:
+    """名前の一覧に足す（大文字小文字をそろえて重ねない）。"""
+    seen = {fold(n) for n in names}
+    return names + [m for m in more if fold(m) not in seen]
 
 
 # --- 書き出しフォルダどうし -------------------------------------------------------------
@@ -201,7 +225,7 @@ def compare_folders(before: Path, after: Path, out: Path) -> CompareResult:
             )
     if not jobs:
         raise CompareError(f"{before} と {after} に、両方にあるカメラの絵がありません")
-    result = _run(out, jobs)
+    result = _run(out, jobs, folders=True)
     result.notes[:0] = notes
     return result
 
@@ -218,4 +242,4 @@ def compare_images(before: Path, after: Path, out: Path) -> CompareResult:
     _check_out(out, forbidden)
     titles = (f"前: {before.name}", f"今: {after.name}")
     name = f"{after.stem}_vs_{before.stem}.png"
-    return _run(out, [(name, _pair(before, after, titles))])
+    return _run(out, [(name, _pair(before, after, titles))], folders=False)
