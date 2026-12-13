@@ -76,6 +76,15 @@ def test_辺が交差する外形(base_config):
     assert "交差" in msg
 
 
+def test_BUG007回帰_外形に同じ点が続けば止める(base_config, tmp_path, monkeypatch):
+    # 同じ点が続く（長さ 0 の辺）外形は check を通り、render で 0 で割って落ちた。
+    # 黙って点を落とすと辺の番号（front_edge・road_edges）がずれるので、止めて直してもらう
+    base_config["building"]["outline"]["value"] = [[12, 25], [48, 25], [48, 25], [48, 45], [12, 45]]
+    msg = _errors(base_config)
+    assert "building.outline" in msg
+    assert "同じ点" in msg and "[48, 25]" in msg
+
+
 def test_正面の辺の番号が外形にない(base_config):
     base_config["building"]["front_edge"] = 4  # 4辺なので 0〜3
     msg = _errors(base_config)

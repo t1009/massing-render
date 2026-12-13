@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import math
 import re
 from typing import Annotated, Any, Literal
 
@@ -41,10 +42,22 @@ PosInt = Annotated[int, Field(gt=0)]
 NonNegInt = Annotated[int, Field(ge=0)]
 
 
+#: 同じ点とみなす距離 [m]
+SAME_POINT = 1e-6
+
+
 def _ring(points: list[Point]) -> list[Point]:
     pts = clean_ring(points)
     if len(pts) < 3:
         raise ValueError(f"外形は3点以上で書いてください（{len(pts)}点しかありません）")
+    for i, p in enumerate(pts):
+        q = pts[(i + 1) % len(pts)]
+        if math.dist(p, q) < SAME_POINT:
+            # 黙って落とすと辺の番号（front_edge・road_edges）がずれるので、止める
+            raise ValueError(
+                f"外形に同じ点が続いています（{i + 1}番目と{(i + 1) % len(pts) + 1}番目: "
+                f"[{p[0]:g}, {p[1]:g}]）。重なった点を1つ消してください（辺の番号が変わります）"
+            )
     if not is_simple(pts):
         raise ValueError(
             "外形の辺どうしが交差しているか、面積がありません。点の順番を確かめてください"
