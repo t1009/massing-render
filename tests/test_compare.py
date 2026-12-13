@@ -182,3 +182,14 @@ def test_コマンド_フォルダと画像は並べられない(tmp_path, capsy
     after = _render_dir(tmp_path, "v2", ["eye"])
     assert main(["compare", str(after / "eye.png"), str(after)]) == 2
     assert "フォルダどうし" in capsys.readouterr().err
+
+
+def test_BUG009回帰_空の画像を並べようとしたら2で止める(tmp_path, capsys):
+    from massing_render.cli import main
+
+    (tmp_path / "pics").mkdir()
+    a, b = tmp_path / "pics" / "a.png", tmp_path / "pics" / "z.png"
+    write_rgb(a, np.zeros((20, 30, 3), np.uint8))
+    b.write_bytes(b"")
+    assert main(["compare", str(b), str(a), "--out", str(tmp_path / "o")]) == 2
+    assert "画像として読めません" in capsys.readouterr().err

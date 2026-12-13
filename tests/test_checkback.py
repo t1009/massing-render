@@ -411,6 +411,22 @@ def test_コマンド_書き込みがなければ1_合わなければ2(render, t
     assert "別の版" in capsys.readouterr().err
 
 
+def test_BUG009回帰_空の画像は分かりやすいメッセージで止める(render, tmp_path, capsys):
+    # 空のファイル（途中で止まった書き出しの残り）で、OpenCV の例外がそのまま出て落ちた
+    from massing_render.cli import main
+    from massing_render.imaging import read_rgb
+
+    empty = tmp_path / "empty.png"
+    empty.write_bytes(b"")
+    with pytest.raises(ValueError, match="画像として読めません"):
+        read_rgb(empty)
+    (render / "side.png").write_bytes(b"")  # 書き出しフォルダの絵が空
+    src = _save(tmp_path, _two_notes(render))
+    assert main(["checkback", str(render), str(src)]) == 2
+    err = capsys.readouterr().err
+    assert "画像として読めません" in err and "side.png" in err
+
+
 def test_コマンド_カメラと出力先を指定できる(render, tmp_path):
     from massing_render.cli import main
 

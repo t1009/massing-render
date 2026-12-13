@@ -528,7 +528,7 @@ def cmd_checkback(args: argparse.Namespace) -> int:
 
     try:
         result = checkback(args.render, args.image, camera=args.camera, out=args.out)
-    except (CheckbackError, OSError) as e:
+    except (CheckbackError, OSError, ValueError) as e:
         print(e, file=sys.stderr)
         return EXIT_INPUT
     print(f"カメラ {result.camera}（{result.method}で合わせた）、書き込み {len(result.notes)} か所")

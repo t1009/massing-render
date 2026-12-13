@@ -20,7 +20,11 @@ cv2.ocl.setUseOpenCL(False)
 def read_rgb(path: Path) -> np.ndarray:
     """画像を RGB の uint8 で読む。読めなければ ValueError。"""
     data = np.frombuffer(Path(path).read_bytes(), np.uint8)
-    img = cv2.imdecode(data, cv2.IMREAD_COLOR)
+    try:
+        # 空のファイルは None でなく cv2.error になる（BUG-009）
+        img = cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
+    except cv2.error:
+        img = None
     if img is None:
         raise ValueError(f"画像として読めません: {path}")
     return cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
