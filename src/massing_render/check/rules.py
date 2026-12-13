@@ -36,8 +36,8 @@ class Context:
 
 
 def m2(v: float) -> str:
-    """面積の書き方。"""
-    return f"{v:,.2f} m²"
+    """面積の書き方。「²」は Windows の cp932 で書けないので「㎡」を使う。"""
+    return f"{v:,.2f} ㎡"
 
 
 def pct(v: float) -> str:
