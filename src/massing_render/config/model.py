@@ -89,6 +89,15 @@ def _color(v: str) -> str:
     return v.upper()
 
 
+def _aware(v: dt.datetime) -> dt.datetime:
+    if v.tzinfo is None or v.utcoffset() is None:
+        raise ValueError(
+            "日時にはタイムゾーンを書いてください（例 2026-06-21 14:00:00+09:00）。"
+            "太陽の位置は世界時で計算するため"
+        )
+    return v
+
+
 class _Base(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -147,6 +156,15 @@ class Law(_Base):
 
 FacadeKind = Literal["glass", "canopy", "louver", "sign", "panel"]
 
+#: 外装の壁から外への出の既定 [m]。ガラスは窓枠・方立の出。
+FACADE_DEFAULT_DEPTH: dict[str, float] = {
+    "glass": 0.08,
+    "canopy": 1.0,
+    "louver": 0.15,
+    "sign": 0.12,
+    "panel": 0.03,
+}
+
 
 class Facade(_Base):
     """外装。本体の外形の辺に沿って貼る。"""
@@ -160,13 +178,27 @@ class Facade(_Base):
     kind: FacadeKind
     #: ガラスを方立で割る枚数。
     panes: int | None = Field(default=None, ge=1)
+    #: 壁から外への出 [m]。書かなければ種類ごとの既定（FACADE_DEFAULT_DEPTH）。
+    depth: Sourced[Positive] | None = None
+    #: ルーバーの羽の間隔 [m]。
+    pitch: float | None = Field(default=None, gt=0)
     material: str | None = None
 
     @model_validator(mode="after")
-    def _panes_only_glass(self) -> Facade:
+    def _kind_specific(self) -> Facade:
+        problems = []
         if self.panes is not None and self.kind != "glass":
-            raise ValueError("@panes: 方立で割る枚数はガラス（kind: glass）にだけ書けます")
+            problems.append("@panes: 方立で割る枚数はガラス（kind: glass）にだけ書けます")
+        if self.pitch is not None and self.kind != "louver":
+            problems.append("@pitch: 羽の間隔はルーバー（kind: louver）にだけ書けます")
+        if problems:
+            raise ValueError("\n".join(problems))
         return self
+
+    @property
+    def projection(self) -> float:
+        """壁から外への出 [m]。"""
+        return self.depth.value if self.depth is not None else FACADE_DEFAULT_DEPTH[self.kind]
 
 
 class Building(_Base):
@@ -285,6 +317,15 @@ class PoleSign(_Base):
     #: 板の幅と高さ [m]。
     board: Sourced[tuple[Positive, Positive]]
 
+    @model_validator(mode="after")
+    def _board_below_top(self) -> PoleSign:
+        if self.board.value[1] >= self.height.value:
+            raise ValueError(
+                f"@board: 板の高さ {self.board.value[1]:g} m が看板の高さ "
+                f"{self.height.value:g} m 以上です（板はポールの上に載せる）"
+            )
+        return self
+
 
 # --- 駐車場・道路・周り -------------------------------------------------------
 
@@ -346,13 +387,26 @@ CameraKind = Literal["eye", "aerial", "front_ortho", "free"]
 
 
 class Camera(_Base):
-    """カメラ。"""
+    """カメラ。書かない項目は、形から決める（geometry/camera.py）。"""
 
     name: Name
     #: 目の高さ・鳥瞰・正面の平行投影・自由。
     kind: CameraKind
     #: 横縦の比（1.0〜3.0）。
     aspect: float = Field(default=1.6, ge=1.0, le=3.0)
+    #: レンズの焦点距離 [mm]（35mm 判）。目の高さは書かなければ建物が入るように決める。
+    lens_mm: float | None = Field(default=None, gt=0)
+    #: 目の高さ: 正面の辺からの距離 [m]。書かなければ道路の反対側。
+    #: 鳥瞰: 注視点からの距離 [m]。書かなければ敷地全体が入るように決める。
+    distance: float | None = Field(default=None, gt=0)
+    #: 目の高さ: 正面の辺に沿って横へずらす量 [m]（辺の向きが正）。
+    offset: float = 0.0
+    #: 目の高さ: 水平線を画面の下から何割の所に置くか。建物の頂部が入らなければ下げる。
+    horizon: float = Field(default=1 / 3, gt=0, lt=1)
+    #: 鳥瞰: 正面（道路側）から反時計回りに何度回った所から見るか。
+    azimuth: float = 30.0
+    #: 鳥瞰: 見下ろす角度 [度]。
+    elevation: float = Field(default=35.0, gt=0, lt=90)
     #: 自由のカメラの位置と注視点 [m]。
     position: Point3 | None = None
     target: Point3 | None = None
@@ -367,10 +421,37 @@ class Camera(_Base):
 class Light(_Base):
     """光。日時と緯度経度から太陽の位置を計算する（段階2）。"""
 
-    when: dt.datetime
+    #: 日時。タイムゾーンが要る（2026-06-21 14:00:00+09:00）。
+    when: Annotated[dt.datetime, AfterValidator(_aware)]
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
     mode: Literal["day", "night"] = "day"
+
+
+class Entourage(_Base):
+    """添景（車・人・木・電柱）。資料の値ではないので根拠は要らない。"""
+
+    #: 駐車区画のうち車を置く割合（0〜1）。
+    cars: float = Field(default=0.6, ge=0, le=1)
+    #: 車を置く区画と色を選ぶ乱数の種。同じ種なら毎回同じ並びになる。
+    seed: int = 1
+    #: 人の位置。
+    people: list[Point] = []
+    #: 木の位置。
+    trees: list[Point] = []
+    #: 道路に面した辺に沿って電柱を立てるか。夜は電柱に街灯を付ける。
+    utility_poles: bool = True
+    #: 電柱の間隔 [m]。
+    pole_spacing: float = Field(default=30.0, gt=0)
+
+
+class RenderSettings(_Base):
+    """書き出しの設定。"""
+
+    #: 画像の横の画素数。縦はカメラの横縦の比から決める。
+    width: int = Field(default=1920, ge=320, le=8192)
+    #: レンダリングのサンプル数。
+    samples: int = Field(default=64, ge=1, le=4096)
 
 
 # --- 全体 ---------------------------------------------------------------------
@@ -396,6 +477,8 @@ class Config(_Base):
     light: Light | None = None
     #: ふつう（normal）か白模型（white_model）か。
     look: Literal["normal", "white_model"] = "normal"
+    entourage: Entourage = Entourage()
+    render: RenderSettings = RenderSettings()
     #: 資料一覧のファイル（条件ファイルからの相対パス）。
     documents: str | None = None
     #: 重ね図に使う図面（段階4で型にする）。
@@ -424,9 +507,22 @@ class Config(_Base):
         assert v.inset is not None
         return inset(self.building.outline.value, v.inset.value)
 
+    def base_top(self, part: str) -> float | None:
+        """屋根を載せる部品（body か立体の名前）の天端 [m]。なければ None。"""
+        if part == "body":
+            return self.building.height.value
+        v = self.volume(part)
+        return v.top.value if v is not None else None
+
     def _roof_problems(self) -> list[str]:
         problems = []
         for i, roof in enumerate(self.roofs):
+            top = self.base_top(roof.on)
+            if top is not None and roof.parapet_top.value < top:
+                problems.append(
+                    f"@roofs[{i}].parapet_top: パラペット天端 {roof.parapet_top.value:g} m が "
+                    f"'{roof.on}' の天端 {top:g} m より低いです"
+                )
             if roof.on == "body":
                 outline: list[Point] | None = self.building.outline.value
             elif (v := self.volume(roof.on)) is not None:

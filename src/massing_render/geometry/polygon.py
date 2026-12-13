@@ -113,3 +113,39 @@ def inset(points: Sequence[Point], distance: float) -> list[Point]:
 def is_simple(points: Sequence[Point]) -> bool:
     """辺どうしが交差していない（自己交差のない）多角形なら True。"""
     return len(points) >= 3 and to_shape(points).is_valid and area(points) > AREA_EPS
+
+
+def offset_ring(points: Sequence[Point], distance: float) -> list[Point]:
+    """外形を distance [m] だけ内側（負なら外側）へずらす。角は直角のまま、点の数と順番を保つ。
+
+    inset と違い、ずらした後の点が元の点と1対1に対応する。パラペット・笠木・外周の壁のように、
+    元の外形と辺ごとに面をつなぐ形に使う。辺が裏返るほどずらすと ValueError。
+    """
+    pts = [(float(x), float(y)) for x, y in points]
+    n = len(pts)
+    sign = 1.0 if is_ccw(pts) else -1.0  # 反時計回りなら左が内側
+
+    def inward(a: Point, b: Point) -> Point:
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        length = math.hypot(dx, dy)
+        return (-dy / length * sign, dx / length * sign)
+
+    out: list[Point] = []
+    for i in range(n):
+        p0, p1, p2 = pts[i - 1], pts[i], pts[(i + 1) % n]
+        n1, n2 = inward(p0, p1), inward(p1, p2)
+        denom = 1.0 + n1[0] * n2[0] + n1[1] * n2[1]
+        if denom < 1e-9:
+            raise ValueError(f"点 {i} の角が鋭すぎて外形をずらせません")
+        out.append(
+            (p1[0] + distance * (n1[0] + n2[0]) / denom, p1[1] + distance * (n1[1] + n2[1]) / denom)
+        )
+    for i in range(n):
+        j = (i + 1) % n
+        ex, ey = pts[j][0] - pts[i][0], pts[j][1] - pts[i][1]
+        fx, fy = out[j][0] - out[i][0], out[j][1] - out[i][1]
+        if ex * fx + ey * fy <= 0:
+            raise ValueError(f"外形を {distance} m ずらすと辺 {i} が裏返ります")
+    if not is_simple(out) or is_ccw(out) != is_ccw(pts):
+        raise ValueError(f"外形を {distance} m ずらすと形が崩れます")
+    return out
