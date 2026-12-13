@@ -470,6 +470,7 @@ def cmd_pdf(args: argparse.Namespace) -> int:
             where += f"、長さ {ln.length:.2f} mm"
         extra = "、破線" if ln.dashed else ""
         extra += f"、文字「{ln.frame_of}」の枠かもしれない" if ln.frame_of else ""
+        extra += f"、塗りの四角形（幅 {ln.width:.2f} mm）の真ん中" if ln.width else ""
         print(f"  {ln.no} {where}{extra}")
     if len(r.lines) > 30:
         print(f"  ほか {len(r.lines) - 30} 本は表に")

@@ -90,6 +90,8 @@ class Line:
     dashed: bool = False
     #: 文字の枠の線かもしれないとき、その文字
     frame_of: str | None = None
+    #: 塗った細い四角形の真ん中にした線なら、その幅 [mm]（太い線か、細い壁の塗り）。ふつうの線は 0
+    width: float = 0.0
 
     @property
     def length(self) -> float:
@@ -213,8 +215,9 @@ def _join(segs: list[Segment]) -> list[Segment]:
     for s in sorted(segs, key=lambda s: s.start):
         if out and s.start <= out[-1].end + JOIN_GAP:
             out[-1].end = max(out[-1].end, s.end)
+            out[-1].width = max(out[-1].width, s.width)
         else:
-            out.append(Segment(s.orient, s.pos, s.start, s.end, s.dashed))
+            out.append(Segment(s.orient, s.pos, s.start, s.end, s.dashed, s.width))
     return out
 
 
@@ -373,7 +376,7 @@ def _clip(segs: list[Segment], box: tuple[float, float, float, float]) -> list[S
             continue
         start, end = max(s.start, a), min(s.end, b)
         if end - start > 1e-6:
-            out.append(Segment(s.orient, s.pos, start, end, s.dashed))
+            out.append(Segment(s.orient, s.pos, start, end, s.dashed, s.width))
     return out
 
 
@@ -593,6 +596,11 @@ def _report(r: PdfResult, scale_note: str) -> str:
                 f" {ln.length_m(s):.3f} |"
             )
         note = f"文字「{ln.frame_of}」の枠の線かもしれない" if ln.frame_of else ""
+        if ln.width:
+            note = (
+                f"塗りの四角形（幅 {ln.width:.2f} mm）の真ん中。太い線ならこの位置、"
+                f"細い壁の塗りなら両側の面は ±{ln.width / 2:.2f} mm" + (f"。{note}" if note else "")
+            )
         if ln.dashed:
             note = "破線（庇・上の階の出などのライン。見落とさない）" + (
                 f"。{note}" if note else ""
@@ -762,7 +770,7 @@ def _read(
         else:
             nv += 1
             no = f"V{nv}"
-        lines.append(Line(no, s.orient, s.pos, s.start, s.end, s.dashed, frame))
+        lines.append(Line(no, s.orient, s.pos, s.start, s.end, s.dashed, frame, s.width))
     rest, hatched = _hatches(_clip_slants(all_slants, box))
     slants = [
         SlantLine(f"D{i}", s.x0, s.y0, s.x1, s.y1, s.dashed)

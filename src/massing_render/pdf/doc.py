@@ -24,6 +24,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from shapely import oriented_envelope
+from shapely.geometry import Polygon as ShapelyPolygon
 
 with warnings.catch_warnings():
     warnings.simplefilter("ignore")
@@ -82,6 +84,8 @@ class Segment:
     start: float
     end: float
     dashed: bool
+    #: 塗った細い四角形（太い線の書き出し）の真ん中にした線なら、その幅 [mm]。ふつうの線は 0
+    width: float = 0.0
 
 
 @dataclass
@@ -97,6 +101,8 @@ class Slant:
 
 #: 縦・横とみなす、端どうしのずれ [mm]
 STRAIGHT_TOL = 0.05
+#: 線のない、塗った細い四角形を太い線とみなす幅の上限 [mm]（JIS の線の太さの上限 1 mm）
+THICK_LINE = 1.0
 
 
 class Page:
@@ -202,17 +208,22 @@ class Page:
         lines = [t["text"] for t in self._p.extract_text_lines(strip=True)]
         return lines + [w.text for w in self.words()]
 
-    def _pieces(self) -> list[tuple[tuple[float, float], tuple[float, float], bool]]:
-        """まっすぐな線分 (端, 端, 破線か)。座標は図面の向きの mm。
+    def _pieces(self) -> list[tuple[tuple[float, float], tuple[float, float], bool, float]]:
+        """まっすぐな線分 (端, 端, 破線か, 幅)。座標は図面の向きの mm。
 
         pdfplumber の線・四角形・曲線の、描き方（path の m・l・c・h）と端の点（pts）から組み立てる。
         曲線（c）の部分は線にしない。pdfplumber の edges は曲線の両端を結んだ線（弦）も返すので
-        使わない（BUG-005）。斜めの線は edges では外接する箱しか分からず、向きが決まらない
+        使わない（BUG-005）。斜めの線は edges では外接する箱しか分からず、向きが決まらない。
+        線のない、塗った細い四角形（CAD の太い線の書き出し）は、真ん中の1本と幅にする（_thick）
         """
         out = []
         for obj in (*self._p.lines, *self._p.rects, *self._p.curves):
             dashed = _is_dashed(obj.get("dash"))
             pts = [self.to_mm(x, t) for x, t in obj.get("pts") or []]
+            if obj.get("fill") and not obj.get("stroke") and (thick := _thick(pts)):
+                a, b, width = thick
+                out.append((a, b, dashed, width))
+                continue
             ops = [step[0] for step in obj.get("path") or []]
             # 閉じ（h）に点を数えるかは物による（曲線は数え、四角形は数えない）
             h_has_point = len(pts) == len(ops)
@@ -231,7 +242,7 @@ class Page:
                     if h_has_point:
                         next(it)
                     if cur is not None and start is not None and cur != start:
-                        out.append((cur, start, dashed))
+                        out.append((cur, start, dashed, 0.0))
                     cur = start
                     continue
                 pt = next(it)
@@ -239,7 +250,7 @@ class Page:
                     start = cur = pt
                 elif op == "l":
                     if cur is not None and cur != pt:
-                        out.append((cur, pt, dashed))
+                        out.append((cur, pt, dashed, 0.0))
                     cur = pt
                 else:  # 曲線（c・v・y）は線にしない
                     cur = pt
@@ -248,21 +259,21 @@ class Page:
     def segments(self) -> list[Segment]:
         """縦か横の線分。"""
         out = []
-        for a, b, dashed in self._pieces():
+        for a, b, dashed, width in self._pieces():
             if abs(a[1] - b[1]) < STRAIGHT_TOL:
                 out.append(
-                    Segment("h", (a[1] + b[1]) / 2, min(a[0], b[0]), max(a[0], b[0]), dashed)
+                    Segment("h", (a[1] + b[1]) / 2, min(a[0], b[0]), max(a[0], b[0]), dashed, width)
                 )
             elif abs(a[0] - b[0]) < STRAIGHT_TOL:
                 out.append(
-                    Segment("v", (a[0] + b[0]) / 2, min(a[1], b[1]), max(a[1], b[1]), dashed)
+                    Segment("v", (a[0] + b[0]) / 2, min(a[1], b[1]), max(a[1], b[1]), dashed, width)
                 )
         return out
 
     def slants(self) -> list[Slant]:
         """斜めの線分（縦でも横でもないもの）。端は左から右の順（縦に近ければ下から上）。"""
         out = []
-        for a, b, dashed in self._pieces():
+        for a, b, dashed, _ in self._pieces():
             if abs(a[1] - b[1]) < STRAIGHT_TOL or abs(a[0] - b[0]) < STRAIGHT_TOL:
                 continue
             (x0, y0), (x1, y1) = sorted((a, b))
@@ -302,6 +313,32 @@ class Page:
         img = page.render(scale=scale, crop=crop).to_numpy()[..., :3]
         turns = (self.rotation + self.turn) // 90 % 4
         return np.ascontiguousarray(np.rot90(img, k=-turns))
+
+
+def _thick(
+    pts: list[tuple[float, float]],
+) -> tuple[tuple[float, float], tuple[float, float], float] | None:
+    """4つの角の細い長方形（斜めでもよい）なら、短い辺の真ん中どうしを結ぶ線と幅。違えば None。
+
+    長方形かどうかは、shapely の最小の外接する長方形（向きも回す）と面積がほぼ同じかで見る。
+    """
+    corners = [p for i, p in enumerate(pts) if p != pts[i - 1]] if pts else []
+    if len(corners) != 4:
+        return None
+    poly = ShapelyPolygon(corners)
+    rect = oriented_envelope(poly)
+    if not isinstance(rect, ShapelyPolygon) or poly.area <= 0:
+        return None
+    if rect.area - poly.area > 0.01 * rect.area:
+        return None
+    c = [(float(x), float(y)) for x, y in rect.exterior.coords[:4]]
+    sides = [math.dist(c[i], c[(i + 1) % 4]) for i in range(2)]
+    width = min(sides)
+    if width > THICK_LINE:
+        return None
+    i = 0 if sides[0] < sides[1] else 1  # 短い辺 c[i]〜c[i+1] と、向かいの c[i+2]〜c[i+3]
+    a, b, d, e = c[i], c[(i + 1) % 4], c[(i + 2) % 4], c[(i + 3) % 4]
+    return ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), ((d[0] + e[0]) / 2, (d[1] + e[1]) / 2), width
 
 
 def _is_dashed(dash: Any) -> bool:

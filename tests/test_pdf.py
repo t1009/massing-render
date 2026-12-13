@@ -521,6 +521,48 @@ def test_間の広い平行な線や少ない平行な線はハッチングに�
     assert len(r.slants) == 8
 
 
+def test_塗った細い四角形で書き出した太い線は真ん中の1本にする(make_pdf, tmp_path):
+    # CAD は太い線を「線のない、塗った細い四角形」で書き出すことがある。縁の2本に読まない
+    def draw(c):
+        c.rect(40, 100, 120, 0.7, stroke=0, fill=1)  # 横: y 100〜100.7 → 真ん中 100.35
+        c.rect(180, 40, 0.7, 90, stroke=0, fill=1)  # 縦: x 180〜180.7 → 真ん中 180.35
+
+    r = read_pdf(make_pdf(draw), out=tmp_path)
+    assert len(r.lines) == 2, [(ln.no, ln.pos, ln.start, ln.end) for ln in r.lines]
+    h = _h(r, 100.35)
+    assert (h.start, h.end) == (pytest.approx(40, abs=0.05), pytest.approx(160, abs=0.05))
+    assert h.width == pytest.approx(0.7, abs=0.01)
+    v = _v(r, 180.35)
+    assert (v.start, v.end) == (pytest.approx(40, abs=0.05), pytest.approx(130, abs=0.05))
+    assert v.width == pytest.approx(0.7, abs=0.01)
+    report = r.report.read_text(encoding="utf-8")
+    assert "塗りの四角形（幅 0.70 mm）の真ん中" in report
+
+
+def test_塗った細い平行四辺形で書き出した太い斜めの線も真ん中の1本にする(make_pdf, tmp_path):
+    # (100, 20)〜(160, 60) の線を幅 0.6 mm で。向き (60, 40) / 72.111、法線の半分 = (-40, 60) / 72.111 × 0.3
+    nx, ny = -40 / 72.111 * 0.3, 60 / 72.111 * 0.3
+
+    def draw(c):
+        p = c.beginPath()
+        p.moveTo(100 + nx, 20 + ny)
+        p.lineTo(160 + nx, 60 + ny)
+        p.lineTo(160 - nx, 60 - ny)
+        p.lineTo(100 - nx, 20 - ny)
+        p.close()
+        c.drawPath(p, stroke=0, fill=1)
+
+    r = read_pdf(make_pdf(draw), out=tmp_path)
+    assert len(r.slants) == 1
+    _d(r, (100, 20), (160, 60))
+
+
+def test_幅のある塗りの四角形は今までどおり両側の線にする(make_pdf, tmp_path):
+    # 幅 2 mm（1/100 で 200 mm の壁の塗り）は太い線ではない。壁の両側の面を読む
+    r = read_pdf(make_pdf(lambda c: c.rect(40, 100, 120, 2, stroke=0, fill=1)), out=tmp_path)
+    assert _h(r, 100).width == 0 and _h(r, 102).width == 0
+
+
 def test_破線の模様で描いた線を破線として出す(make_pdf, tmp_path):
     def draw(c):
         c.setDash(2, 1)
