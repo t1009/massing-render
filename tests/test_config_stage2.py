@@ -115,3 +115,19 @@ def test_看板の板がポールより高ければ止める(base_config):
         {"name": "pole_sign", "position": [2, 2], "height": 3.0, "board": [2, 4]}
     ]
     assert "signs[0].board" in _errors(base_config)
+
+
+def test_質感の名前は素材の一覧から選ぶ(base_config):
+    base_config["materials"] = {"louver": {"color": "#6B5E4F", "texture": "wood"}}
+    msg = _errors(base_config)
+    assert "materials.louver.texture" in msg
+    assert "plaster" in msg  # 選べる名前を出す
+
+
+def test_質感の名前の型と素材の一覧が同じ():
+    from typing import get_args
+
+    from massing_render.assets.catalog import TEXTURE_NAMES
+    from massing_render.config.model import TextureName
+
+    assert tuple(sorted(get_args(TextureName))) == TEXTURE_NAMES

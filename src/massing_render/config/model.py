@@ -371,12 +371,17 @@ class Surrounding(_Base):
 # --- 見せ方（段階2で細かくする） ---------------------------------------------
 
 
+#: 素材集の質感の名前（assets/catalog.py の TEXTURES と同じ。テストで突き合わせる）。
+#: 板・タイル・れんがのような継ぎ目や縞の入る素材は、資料にない割付に見えるので入れない
+TextureName = Literal["asphalt", "concrete", "grass", "plaster"]
+
+
 class Material(_Base):
     """材料。"""
 
     color: Annotated[str, AfterValidator(_color)]
     #: 素材集の質感の名前。
-    texture: str | None = None
+    texture: TextureName | None = None
     #: 素材の明暗の強さ（0〜1）。材料の色を保ち、素材の明暗だけ使う。
     texture_strength: float = Field(default=0.5, ge=0, le=1)
     #: 凹凸の強さ。

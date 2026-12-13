@@ -116,7 +116,7 @@ surroundings:
 materials:
   wall: {color: "#D9D6CF", texture: plaster, texture_strength: 0.4}
   glass: {color: "#8FA3AD"}
-  louver: {color: "#6B5E4F", texture: wood, texture_strength: 0.6}
+  louver: {color: "#6B5E4F"}
   sign_face: {color: "#B8322A"}
   canopy_metal: {color: "#3A3A3A"}
 
