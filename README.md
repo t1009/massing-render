@@ -1,5 +1,8 @@
 # massing-render
 
+[![test](https://github.com/t1009/massing-render/actions/workflows/test.yml/badge.svg)](https://github.com/t1009/massing-render/actions/workflows/test.yml)
+English: [README.en.md](README.en.md)
+
 建物の条件ファイル（YAML）から、Blender を画面なしで動かして竣工イメージのパースを書き出す道具。
 
 業務で感じた課題をもとに、自分で書いた仕様書（[docs/spec.md](docs/spec.md)）から一から個人で作ったもの。見本の物件はすべて架空。
@@ -87,7 +90,25 @@ intake の報告（`intake/report.md`）から:
 | 資料フォルダから一覧（正本）を作り、人が直した一覧を読み直しで消さない | [intake.py](src/massing_render/intake.py)、[tests/test_intake.py](tests/test_intake.py) |
 | 前の版と並べる。作り直すときに、前に作った並べ図だけを片付け、資料フォルダには書かない | [compare.py](src/massing_render/compare.py)、[tests/test_compare.py](tests/test_compare.py) |
 | 素材を初回だけ取ってきて取り置く。通信がなくても書き出せ、使った素材と作者をレポートに出す | [assets/polyhaven.py](src/massing_render/assets/polyhaven.py)、[assets/hdr.py](src/massing_render/assets/hdr.py) |
-| 設計の判断を短く記録する | [docs/adr/](docs/adr/) |
+| 設計の判断を短く記録する。判断に使う数字は、根拠（測った値か、測っていないか）と一緒に一覧にする | [docs/adr/](docs/adr/)、[docs/thresholds.md](docs/thresholds.md) |
+| AI エージェント（Claude Code）と、決まりを決めて作る | 下の「Claude Code との作り方」、[AGENTS.md](AGENTS.md) |
+
+## Claude Code との作り方
+
+コードは AI エージェント（Claude Code）と一緒に書いた。持ち主は仕様書（[docs/spec.md](docs/spec.md)）と開発の決まり（[AGENTS.md](AGENTS.md)）を書き、
+全体の設計・部品の選び方・段階の分け方を決め、段階ごとに結果（絵・表・テスト）を見て次に進むかを決めた。
+Claude Code は決まりの中で、テスト・コード・設計の記録（ADR）を書き、段階ごとに止まって報告した。
+
+決まりの要点:
+
+- 段階ごとに作り、テストが通ったらコミットして止まる。最初の段階の前に全体の設計を出し、了承を取る
+- テストを先に書く。面積などの正解は手で計算した表にし、コードの出力を正解にしない
+- 事故（出力フォルダの片付けで本番の絵が消える、など）は、再現するテストを先に書いてから防ぐ
+- バグは、直す前に落ちるテストを書き、[バグ台帳](AGENTS.md#バグ台帳)に残す（いま 6 件）。
+  たとえば BUG-004 は、PDF の回ったページの読み方と見本の図面の作り方で同じ種類の思い込みをしていて、
+  2つが打ち消し合って数字だけは合っていた。拡大画像を見て気づいた
+- 設計の判断は [ADR](docs/adr/) に、判断に使う数字は[一覧](docs/thresholds.md)に残す
+- 「動いた」と書くのは実際に動かしたものだけ。Blender の部分は Blender の入った PC で動かして確かめる
 
 ## 使い方
 
