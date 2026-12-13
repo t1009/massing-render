@@ -57,7 +57,12 @@ MAX_PX_PER_MM = 60.0
 #: 目盛りの余白 [画素]
 RULER = 56
 
-NUMBER_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
+#: 数の候補: 符号（- − － + ±）と、カンマや小数点を含む数字の並び。前に数字・小数点・カンマがあれば数の途中
+NUMBER_RE = re.compile(r"(?<![\d.,])([-+\u2212\uff0d\u00b1]?)(\d[\d,]*(?:\.\d+)?)")
+#: カンマを使うなら3桁ずつ
+GROUPED_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
+#: 階の名前（2FL・3F・5階）。この数は数として拾わない
+FLOOR_RE = re.compile(r"\s*(?:F|FL|階)(?![A-Za-z])")
 
 
 class PdfReadError(Exception):
@@ -367,13 +372,23 @@ def _frame_by_rect(
 
 
 def _number(text: str, scales: set[str]) -> float | None:
+    """文字の数（寸法・高さ）。最初の、階の名前でない数。符号も読む（GL-1,500 → -1500、2FL+3,500 → 3500）。
+
+    カンマが3桁ずつでない数（12,3456）は、読み違えないよう拾わない（BUG-010）。
+    """
     if text in scales:
         return None
-    m = NUMBER_RE.search(text)
-    if not m:
-        return None
-    v = float(m.group(0).replace(",", ""))
-    return int(v) if v.is_integer() else v
+    for m in NUMBER_RE.finditer(text):
+        sign, digits = m.groups()
+        if FLOOR_RE.match(text, m.end()):
+            continue  # 2FL・3F の 2・3
+        if not GROUPED_RE.fullmatch(digits):
+            return None
+        v = float(digits.replace(",", ""))
+        if sign in ("-", "\u2212", "\uff0d"):
+            v = -v
+        return int(v) if v.is_integer() else v
+    return None
 
 
 # --- 拡大画像 ------------------------------------------------------------------------------------

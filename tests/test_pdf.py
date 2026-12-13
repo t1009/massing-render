@@ -63,6 +63,36 @@ def test_寸法の文字と位置と数(make_pdf, tmp_path):
     assert _word(r, "GL+19,500").number == 19500
 
 
+#: 高さの記号の文字と、手で決めた数（GL・FL より下はマイナス、階の名前の数は数にしない）
+LEVEL_TEXTS = [
+    ("GL-1,500", -1500),
+    ("GL\u22121,500", -1500),  # 数学のマイナス（−）
+    ("GL\uff0d800", -800),  # 全角のハイフン（－）
+    ("\u25bd-500", -500),  # ▽-500
+    ("2FL+3,500", 3500),  # 2 は階の名前
+    ("1FL", None),
+    ("3F", None),
+    ("GL\u00b10", 0),  # GL±0
+    ("12,3456", None),  # 桁区切りが3桁ずつでない。読み違えないよう拾わない
+    ("2,500mm", 2500),
+    ("1,080.00\u33a1", 1080),  # 1,080.00㎡
+]
+
+
+def test_BUG010回帰_高さの記号の符号と階の名前を読み違えない(make_pdf, tmp_path):
+    # 数の列が符号を落とし（GL-1,500 → 1500）、階の名前の数を拾った（2FL+3,500 → 2）
+    def draw(c):
+        for i, (text, _) in enumerate(LEVEL_TEXTS):
+            c.drawString(20, 190 - 12 * i, text)
+
+    r = read_pdf(make_pdf(draw), out=tmp_path)
+    # 上から描いた順に並ぶ。フォントによっては全角のハイフンが「−」で読み出されるので、文字でなく順で比べる
+    words = sorted(r.words, key=lambda w: -w.y)
+    assert len(words) == len(LEVEL_TEXTS), [w.text for w in words]
+    for w, (text, want) in zip(words, LEVEL_TEXTS, strict=True):
+        assert w.number == want, f"{text}（読んだ文字 {w.text}）: {w.number}（正しくは {want}）"
+
+
 def test_範囲を指定すれば中の線と文字だけを出す(make_pdf, tmp_path):
     def draw(c):
         c.line(10, 50, 60, 50)
