@@ -54,6 +54,16 @@ STREETLIGHT_POWER = 150.0
 #: 空の色（夜の青い時間）
 NIGHT_ZENITH = "#14213D"
 NIGHT_HORIZON = "#5E7398"
+#: 昼の空のグラデーション（空の画像がないとき）。白模型は色を抑える
+DAY_ZENITH = "#5B86C0"
+DAY_HORIZON = "#D5E0EA"
+WHITE_ZENITH = "#C9D3DC"
+WHITE_HORIZON = "#F4F5F6"
+#: 昼に影を真っ黒にしない、一様な弱い光（空の画像で照らさない代わり）。色と強さ
+AMBIENT_COLOR = "#B4C6DD"
+AMBIENT_STRENGTH = 0.45
+WHITE_AMBIENT_COLOR = "#E6EAEE"
+WHITE_AMBIENT_STRENGTH = 0.55
 
 
 @dataclass
@@ -213,13 +223,21 @@ def build_lighting(cfg: Config, parts: list[Part], streetlights: list[Vec3]) -> 
         }
         _night(cfg, parts, streetlights, out)
     else:
+        white = cfg.look == "white_model"
         out.world = {
             "mode": "day",
-            "hdri": None if cfg.look == "white_model" else "sky",
+            "hdri": None if white else "sky",
             "strength": 1.0,
-            # 空の画像は写る空と映り込みだけ。照らすのは太陽のライト
+            # 空の画像（なければグラデーション）は写る空と映り込みだけ。照らすのは太陽のライトと、
+            # 影を真っ黒にしない一様な弱い光（ambient）
             "sky_lights_scene": False,
             "sun_disc": False,
+            "zenith": srgb_to_linear(WHITE_ZENITH if white else DAY_ZENITH),
+            "horizon": srgb_to_linear(WHITE_HORIZON if white else DAY_HORIZON),
+            "ambient": {
+                "color": srgb_to_linear(WHITE_AMBIENT_COLOR if white else AMBIENT_COLOR),
+                "strength": WHITE_AMBIENT_STRENGTH if white else AMBIENT_STRENGTH,
+            },
         }
         _sun(cfg, out)
     return out
