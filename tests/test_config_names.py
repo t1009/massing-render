@@ -103,3 +103,12 @@ def test_名前の問題はまとめて出す(base_config):
     base_config["surroundings"] = [_sur("annex")]
     msg = _errors(base_config)
     assert "body" in msg and "annex" in msg
+
+
+def test_BUG001回帰_ポール看板にpole_signと名づけられる(base_config):
+    # BUG-001 回帰: 電柱の予約名を pole にしていたため、接尾辞の決まりで pole_sign が止められた
+    base_config["signs"] = [
+        {"name": "pole_sign", "position": [2, 2], "height": 8.0, "board": [2.0, 3.0]}
+    ]
+    cfg = parse_config(base_config)
+    assert cfg.signs[0].name == "pole_sign"

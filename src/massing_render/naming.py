@@ -21,7 +21,7 @@ RESERVED_PART_NAMES: frozenset[str] = frozenset(
         "car",
         "person",
         "tree",
-        "pole",
+        "utility_pole",  # 電柱（pole だと pole_sign を止めてしまう）
         "streetlight",
     }
 )
