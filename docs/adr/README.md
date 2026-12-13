@@ -12,3 +12,4 @@
 | [0006](0006-stage2a-scene.md) | 段階2a: 形・カメラ・光の計算と scene.json |
 | [0007](0007-stage2b-blender.md) | 段階2b: Blender での書き出し・素材と空・doctor |
 | [0008](0008-stage3a-named-and-cleanup.md) | 段階3a: 名前つきパースと出力フォルダの片付け |
+| [0009](0009-stage3b-compare-checkback.md) | 段階3b: compare・checkback と、画像処理を OpenCV・NumPy に |

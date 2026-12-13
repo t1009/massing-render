@@ -85,10 +85,27 @@ def test_白模型の事務所_NGなしで仮置き10個が要確認(office):
     assert {f.no for f in warns} == {8}
 
 
-# --- 2つの見本の scene.json ----------------------------------------------------
+# --- 白模型の事務所の直した版（compare の見本） ----------------------------------------------
+
+OFFICE_V2 = EXAMPLES / "white_office_v2" / "site.yaml"
 
 
-@pytest.mark.parametrize("path", [ROADSIDE, OFFICE])
+def test_白模型の事務所の直した版_庇と塔屋だけが変わる():
+    loaded = load_config(OFFICE_V2)
+    r = evaluate(loaded.config, loaded.documents)
+    m = r.measurements
+    assert m.building_area == pytest.approx(504.0)  # 庇は入れないので変わらない
+    assert (m.max_height, m.max_height_part) == (24.5, "roof_ph")  # 23.5 + 1
+    canopy = next(v for v in loaded.config.volumes if v.name == "entrance_canopy")
+    ys = [y for _, y in canopy.outline.value]
+    assert max(ys) - min(ys) == pytest.approx(4.0)  # 出 2.5 m → 4 m
+    assert r.count(Level.NG) == 0
+
+
+# --- 見本の scene.json ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", [ROADSIDE, OFFICE, OFFICE_V2])
 def test_見本のscene_jsonを作れる(path):
     import json
 
