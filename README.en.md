@@ -65,7 +65,7 @@ The rules that mattered most:
 | Values with sources; mechanically listing unsourced and provisional values | [config/sourced.py](src/massing_render/config/sourced.py), [check/rules.py](src/massing_render/check/rules.py) |
 | Geometry kept outside Blender and tested against hand calculations | [geometry/](src/massing_render/geometry/), [tests/test_geometry_measure.py](tests/test_geometry_measure.py) |
 | Render-folder accidents reproduced one by one | [render/outputs.py](src/massing_render/render/outputs.py), [tests/test_outputs.py](tests/test_outputs.py) |
-| Reading review marks robustly (blur, JPEG, margins, wrong version, cropped image) | [checkback.py](src/massing_render/checkback.py), [tests/test_checkback.py](tests/test_checkback.py) |
+| Reading review marks robustly (blur, JPEG, margins, wrong version, cropped image) | [checkback/](src/massing_render/checkback/) ([align.py](src/massing_render/checkback/align.py), [notes.py](src/massing_render/checkback/notes.py)), [tests/test_checkback.py](tests/test_checkback.py) |
 | Reading drawing PDFs by vector coordinates; rotated pages, scales, frames, dashed and slanted lines | [pdf/doc.py](src/massing_render/pdf/doc.py), [pdf/read.py](src/massing_render/pdf/read.py), [pdf/lines.py](src/massing_render/pdf/lines.py), [pdf/frames.py](src/massing_render/pdf/frames.py), [tests/test_pdf.py](tests/test_pdf.py) |
 | One test through the whole flow: documents → intake → check → render → pdf, checking the document folder is never written to | [tests/test_flow.py](tests/test_flow.py) |
 
