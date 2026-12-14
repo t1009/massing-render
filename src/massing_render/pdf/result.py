@@ -85,6 +85,8 @@ class Hatch:
     y0: float
     x1: float
     y1: float
+    #: まとめた線の端 (x0, y0, x1, y1) [mm]。表には出さず、JSON に残す
+    lines: list[tuple[float, float, float, float]] = field(default_factory=list, repr=False)
 
 
 @dataclass

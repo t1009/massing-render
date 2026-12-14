@@ -497,6 +497,7 @@ def test_ハッチングは1つにまとめ_斜めの線の表に入れない(ma
     data = json.loads(r.json.read_text(encoding="utf-8"))
     assert len(data["slants"]) == 1
     assert data["hatches"][0]["count"] == 69
+    assert len(data["hatches"][0]["lines"]) == 69  # 表から外した線も、座標は JSON に残す
 
 
 def test_離れた2つの壁のハッチングは別に数える(make_pdf, tmp_path):

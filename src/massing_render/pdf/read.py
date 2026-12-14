@@ -101,7 +101,8 @@ def _hatch(no: str, lines: list[Slant]) -> Hatch:
     xs = [x for s in lines for x in (s.x0, s.x1)]
     ys = [y for s in lines for y in (s.y0, s.y1)]
     pitch = float(np.median(np.diff(offsets)))
-    return Hatch(no, angle, len(offsets), pitch, min(xs), min(ys), max(xs), max(ys))
+    ends = [(s.x0, s.y0, s.x1, s.y1) for s in lines]
+    return Hatch(no, angle, len(offsets), pitch, min(xs), min(ys), max(xs), max(ys), ends)
 
 
 def _number(text: str, scales: set[str]) -> float | None:
